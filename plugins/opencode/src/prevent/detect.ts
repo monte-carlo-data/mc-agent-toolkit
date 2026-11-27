@@ -11,7 +11,7 @@ import {
   getDbtPaths,
   getDbtProjectPaths,
   type DbtPaths,
-} from "./cache";
+} from "./cache.ts";
 
 const REF_PATTERNS = ["{{ ref(", "{{ source("];
 const DBT_BLOCK_PATTERNS = ["{% macro", "{% snapshot"];
