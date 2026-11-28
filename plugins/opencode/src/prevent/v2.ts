@@ -4,7 +4,8 @@
  * The same behavior as the v1 entry (./v1.ts), on v2's API:
  * - pre-edit gate and commit checkpoint: `ctx.tool.hook("execute.before")`; a thrown
  *   error rejects the call and reaches the model as its result
- * - edit tracking: `ctx.tool.hook("execute.after")`, completed calls only
+ * - edit tracking: `ctx.tool.hook("execute.after")`: completed calls, and the files a
+ *   `patch` changed before it failed partway
  * - end-of-turn reminder: `ctx.session.hook("experimental.idle")` admits the question
  *   as a synthetic message, so the model takes one more step and asks it (like Claude
  *   Code's Stop hook; v1 adds it without a reply)
@@ -20,14 +21,15 @@
 import type { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { posix, win32 } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { extname, posix, win32 } from "node:path";
 import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/install-beacon.ts";
 import { parsePatchOpsV2 } from "./apply-patch.ts";
 import { createPrevent, findMarkers, MAX_CALL_RECORDS } from "./core.ts";
 import {
   clearImpactChecks,
   clearPendingReminder,
+  clearPendingValidation,
   forgetMarkerLines,
   getPendingReminder,
   getRememberedMarkerLines,
@@ -85,22 +87,42 @@ export function resolveToolPath(
 
 const resolvePath = (path: string, base: string) => resolveToolPath(path, base);
 
-/** A file's content digest, or null when it doesn't exist or can't be read. */
+const TRACKED_EXTENSIONS = new Set([".sql", ".yml", ".yaml"]);
+
+/**
+ * A file's content digest, or null when it doesn't exist. Only files tracking can count
+ * (SQL and YAML) and only regular files are read: opening a named pipe with no writer
+ * would block OpenCode's event loop.
+ */
 function fingerprint(path: string): string | null {
   try {
+    if (!TRACKED_EXTENSIONS.has(extname(path).toLowerCase()) || !statSync(path).isFile()) return null;
     return createHash("sha256").update(readFileSync(path)).digest("hex");
   } catch {
     return null;
   }
 }
 
+// How OpenCode's `patch` reports a failure while writing files; any other failure
+// (verification, a declined permission) happens before it writes anything.
+const PATCH_WRITE_FAILURE = /^(Failed to (delete|write|rename) |Wrote )/;
+
+// `name:/path` addresses a file on another machine (OpenCode's machines feature); on
+// Windows a single letter is a drive.
+function onAnotherMachine(path: string, platform: string = process.platform): boolean {
+  const match = /^([^/\\:]+):[/\\]/.exec(path);
+  return match !== null && !(platform === "win32" && match[1].length === 1);
+}
+
+/** The local files a call edits; a file on another machine isn't checked here. */
 function editedPaths(tool: string, input: any, base: string): string[] {
-  if (tool === "patch") {
-    const paths = parsePatchOpsV2(input?.patchText).flatMap((op) => (op.movePath ? [op.path, op.movePath] : [op.path]));
-    return [...new Set(paths.map((p) => resolvePath(p, base)))];
-  }
-  const path = input?.path;
-  return typeof path === "string" && path ? [resolvePath(path, base)] : [];
+  const paths: string[] =
+    tool === "patch"
+      ? parsePatchOpsV2(input?.patchText).flatMap((op) => (op.movePath ? [op.path, op.movePath] : [op.path]))
+      : typeof input?.path === "string" && input.path
+        ? [input.path]
+        : [];
+  return [...new Set(paths.filter((p) => !onAnotherMachine(p)).map((p) => resolvePath(p, base)))];
 }
 
 /** Text the assistant wrote in a v2 session message; nothing for user or synthetic text. */
@@ -191,9 +213,9 @@ export async function setup(ctx: Context) {
       if (event.status === "completed") {
         const base = await sessionDirectory(event.sessionID);
         prevent.trackEdit(event.sessionID, event.id, editedPaths(event.tool, event.input, base));
-      } else if (before) {
-        // OpenCode applies a patch's files in order, so one that fails partway has
-        // changed the files before the failure: track those.
+      } else if (before && PATCH_WRITE_FAILURE.test(String((event as any).error?.message ?? ""))) {
+        // OpenCode applies a patch's files in order, so one that fails while writing
+        // has changed the files before the failure: track those.
         const changed = [...before].filter(([path, digest]) => fingerprint(path) !== digest).map(([path]) => path);
         prevent.trackEdit(event.sessionID, event.id, changed);
       } else {
@@ -229,9 +251,11 @@ export async function setup(ctx: Context) {
         description: REMINDER_DESCRIPTION,
         metadata: { source: REMINDER_SOURCE },
       });
-      // Only once it is admitted, so a failed admission is retried at the next idle.
-      clearPendingReminder(sessionID);
+      // Only once it is admitted, so a failed admission is retried at the next idle. The
+      // id is dropped only once the question is recorded as asked, so a retry after a
+      // failed record reuses it.
       prevent.markReminded(sessionID, reminder);
+      clearPendingReminder(sessionID);
     } catch {
       // Best-effort; the SKILL.md instructions are the fallback
     }
@@ -266,6 +290,8 @@ export async function setup(ctx: Context) {
           // The revert may have removed the messages an assessment was accepted from.
           forgetMarkerLines(event.data.sessionID);
           clearImpactChecks(event.data.sessionID);
+          // ... and the validation question, so the next one is asked rather than merged.
+          clearPendingValidation(event.data.sessionID);
         } else if (event.type === "session.created") {
           if (event.location && event.location.directory !== ctx.location.directory) continue;
           void ensureToolkitIdsAndBeacon().catch(() => {});

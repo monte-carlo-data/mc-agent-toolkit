@@ -927,6 +927,22 @@ describe("PreCommitGate (tool.execute.before on bash)", () => {
     await commit();
   });
 
+  it("follows a `cd` from the session directory, where OpenCode runs the command", async () => {
+    const { projectDir } = createDbtProject(tmpDir, {
+      models: { "orders.sql": "SELECT * FROM {{ ref('raw') }}" },
+    });
+    execFileSync("git", ["init", "-q"], { cwd: projectDir });
+    execFileSync("git", ["add", "models/orders.sql"], { cwd: projectDir });
+    markImpactCheckVerified("s1", "orders");
+    const { hooks } = await getHooks({}, { directory: join(projectDir, "models"), worktree: projectDir });
+    await expect(
+      hooks["tool.execute.before"]!(
+        { tool: "bash", sessionID: "s1", callID: "c1" },
+        { args: { command: "cd .. && git commit -m 'test'" } }
+      )
+    ).rejects.toThrow("Committing changes to orders");
+  });
+
   it("passes through git commit when W4 not ran", async () => {
     const { hooks } = await getHooks();
     // Even if there were staged files, no W4 ran → passes through.

@@ -4,7 +4,7 @@
  *
  * Port of plugins/claude-code/prevent/hooks/lib/detect.py
  */
-import { readFileSync, existsSync, lstatSync, readlinkSync, realpathSync } from "fs";
+import { readFileSync, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "fs";
 import { basename, extname, dirname, join, resolve, sep } from "path";
 import {
   findDbtProjectYmls,
@@ -269,6 +269,8 @@ export function isDbtModel(filePath: string, content?: string): boolean {
   // Existing .sql files must contain dbt patterns in first N lines. `content`, when
   // given, stands in for the file's (a staged blob, which may differ from the file).
   try {
+    // Only a regular file is read: opening a named pipe with no writer would block.
+    if (content === undefined && !statSync(filePath).isFile()) return false;
     content ??= readFileSync(filePath, "utf-8");
     const lines = content.split("\n").slice(0, MAX_SCAN_LINES);
     for (const line of lines) {

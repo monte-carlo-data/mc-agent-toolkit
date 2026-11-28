@@ -247,11 +247,18 @@ function shellCommands(command: string): string[][] {
 
 // git options that take their value as the next word
 const GIT_OPTIONS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
-const PREFIX_COMMANDS = new Set(["env", "command", "exec", "time", "nohup"]);
+// Words that can come before a command: wrappers and shell keywords
+const PREFIX_COMMANDS = new Set([
+  "env", "command", "exec", "time", "nohup",
+  "if", "then", "else", "elif", "while", "until", "do", "!", "{",
+]);
+// `git commit` options that only preview the commit
+const DRY_RUN_OPTIONS = new Set(["--dry-run", "--short", "--long", "--porcelain", "-z", "--null"]);
 
 /**
  * The directory a `git commit` in `command` runs in, starting from `cwd`, or null when
- * the command doesn't run `git commit`. Follows a `cd` before it and `git -C`.
+ * the command doesn't run `git commit`, or only previews it (`--dry-run` and the options
+ * that imply it). Follows a `cd` before it and `git -C`.
  */
 export function commitDirectory(command: string, cwd: string): string | null {
   let dir = cwd;
@@ -271,7 +278,7 @@ export function commitDirectory(command: string, cwd: string): string | null {
       else if (GIT_OPTIONS_WITH_VALUE.has(w)) i++;
       else if (!w.startsWith("-")) break;
     }
-    if (words[i] === "commit") return gitDir;
+    if (words[i] === "commit" && !words.slice(i + 1).some((w) => DRY_RUN_OPTIONS.has(w))) return gitDir;
   }
   return null;
 }

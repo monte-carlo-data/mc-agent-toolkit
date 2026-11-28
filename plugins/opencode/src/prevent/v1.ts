@@ -110,7 +110,8 @@ export const McPrevent: Plugin = async ({ client, directory, worktree }) => {
         return; // Never block the engineer on unexpected input
       }
       if (EDIT_TOOLS.has(tool)) await prevent.gateEdit(sessionID, callID, filePaths);
-      if (tool === "bash") await prevent.checkCommit(sessionID, command, worktree || directory);
+      // OpenCode runs the command in the session directory, so a `cd` in it starts there.
+      if (tool === "bash") await prevent.checkCommit(sessionID, command, directory || worktree);
     },
 
     "tool.execute.after": async (input, output) => {

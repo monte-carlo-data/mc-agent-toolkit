@@ -335,6 +335,14 @@ export function moveToPendingValidation(sessionId: string): void {
   clearEditedTables(sessionId);
 }
 
+export function clearPendingValidation(sessionId: string): void {
+  try {
+    unlinkSync(pendingPath(sessionId));
+  } catch {
+    // Nothing pending
+  }
+}
+
 export function getPendingValidationTables(sessionId: string): string[] {
   const path = pendingPath(sessionId);
   if (!existsSync(path)) return [];

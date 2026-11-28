@@ -297,6 +297,20 @@ describe("v2 pre-edit gate", () => {
     expect(hasMonitorGap("ses_1", "orders")).toBe(false);
   });
 
+  it("asks the validation question again after a revert removed it", async () => {
+    const fake = await setup({ messages: { ses_1: [] } });
+    addEditedTable("ses_1", "orders");
+    markImpactCheckVerified("ses_1", "orders");
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    expect(fake.synthetic).toHaveLength(1);
+    await fake.emit({ type: "session.revert.committed", location: { directory: projectDir }, data: { sessionID: "ses_1" } });
+    addEditedTable("ses_1", "customers");
+    markImpactCheckVerified("ses_1", "customers");
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    expect(fake.synthetic).toHaveLength(2);
+    expect(fake.synthetic[1].text).toContain("customers");
+  });
+
   it("forgets a remembered marker when the conversation is reverted", async () => {
     const fake = await setup({ messages: { ses_1: [] } });
     markImpactCheckInjected("ses_1", "orders");
@@ -337,6 +351,14 @@ describe("v2 tool path resolution", () => {
 });
 
 describe("v2 edit tracking", () => {
+  it("leaves a file on another machine alone", async () => {
+    const fake = await setup();
+    const edit = toolEvent("write", { path: "gpu:/work/models/schema.yml", content: "version: 2" });
+    await fake.before(edit);
+    await fake.after({ ...edit, status: "completed", result: {} });
+    expect(getEditedTables("ses_1")).toEqual([]);
+  });
+
   it("tracks a completed edit", async () => {
     const fake = await setup();
     markImpactCheckVerified("ses_1", "orders");
@@ -376,6 +398,42 @@ describe("v2 edit tracking", () => {
       error: { message: "Failed to write models/customers.sql: EACCES. Completed before failure: models/orders.sql" },
     });
     expect(getEditedTables("ses_1")).toEqual(["orders"]);
+  });
+
+  it("doesn't credit a `patch` that failed before writing with the engineer's own change", async () => {
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    const event = toolEvent("patch", {
+      patchText: patch("*** Update File: models/orders.sql", "@@", "-SELECT * FROM {{ ref('raw') }}", "+b"),
+    });
+    await fake.before(event);
+    // The engineer saves the file while OpenCode asks to apply the patch, then declines.
+    writeFileSync(join(projectDir, "models/orders.sql"), MODEL + "\n-- fixed by hand\n");
+    await fake.after({ ...event, status: "error", error: { message: "The user rejected permission to use this specific tool call." } });
+    expect(getEditedTables("ses_1")).toEqual([]);
+  });
+
+  it("doesn't read a named pipe a `patch` touches", () => {
+    execFileSync("mkfifo", [join(projectDir, "build.pipe"), join(projectDir, "models", "stale.sql")]);
+    // Opening a pipe with no writer for reading blocks the event loop for good, so the
+    // hooks run in a child process with a timeout.
+    const script = join(tmpDir, "pipe-probe.ts");
+    writeFileSync(
+      script,
+      `const { createFakeContext } = require(${JSON.stringify(join(import.meta.dir, "v2-fake.ts"))});
+const plugin = require(${JSON.stringify(join(import.meta.dir, "../../src/index.ts"))}).default;
+const fake = createFakeContext({ directory: ${JSON.stringify(projectDir)} });
+const cleanup = await plugin.setup(fake.ctx);
+const event = { tool: "patch", input: { patchText: "*** Begin Patch\\n*** Delete File: build.pipe\\n*** Delete File: models/stale.sql\\n*** End Patch" },
+  codemode: false, sessionID: "ses_1", agent: "build", messageID: "msg_1", id: "call_pipe" };
+await fake.before(event);
+await fake.after({ ...event, status: "error", error: { message: "Failed to delete build.pipe: EPERM" } });
+cleanup();
+console.log("done");
+`
+    );
+    const run = Bun.spawnSync(["bun", script], { timeout: 5000, env: process.env });
+    expect(run.stdout.toString()).toContain("done");
   });
 
   it("tracks nothing from a `patch` that failed before writing", async () => {
@@ -485,6 +543,24 @@ describe("v2 commit checkpoint", () => {
     ).rejects.toThrow("Committing changes");
   });
 
+  it("recognizes a commit inside a shell conditional", async () => {
+    initRepo();
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    await expect(
+      fake.before(toolEvent("shell", { command: "if ! git diff --cached --quiet; then git commit -m orders; fi" }))
+    ).rejects.toThrow("Committing changes");
+  });
+
+  it("doesn't spend the question on a dry run", async () => {
+    initRepo();
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    await fake.before(toolEvent("shell", { command: "git commit --dry-run" }));
+    await fake.before(toolEvent("shell", { command: "git commit --porcelain" }));
+    await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes");
+  });
+
   it("finds a repository whose folder name ends in a space", async () => {
     const repo = join(tmpDir, "repo with trailing blank ");
     ({ projectDir } = createDbtProject(repo, { models: { "orders.sql": MODEL } }));
@@ -565,6 +641,19 @@ describe("v2 end-of-turn reminder (experimental.idle)", () => {
     expect(getPendingValidationTables("ses_1")).toEqual([]);
     await fake.idle({ sessionID: "ses_1", background: [] });
     expect(fake.synthetic).toHaveLength(1);
+    expect(getPendingValidationTables("ses_1")).toEqual(["orders"]);
+  });
+
+  it("keeps the message id until the question is recorded as asked", async () => {
+    const fake = await setup();
+    editedAndAssessed();
+    const pending = join(process.env.TMPDIR!, "mc_prevent_pending_ses_1");
+    // Recording fails once: the pending-validation file can't be written.
+    mkdirSync(pending);
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    rmSync(pending, { recursive: true });
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    expect(new Set(fake.synthetic.map((m) => m.id)).size).toBe(1);
     expect(getPendingValidationTables("ses_1")).toEqual(["orders"]);
   });
 
