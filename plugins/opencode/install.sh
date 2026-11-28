@@ -51,6 +51,9 @@ echo "  ✓ Plugin copied to .opencode/plugins/mc-agent-toolkit/"
 
 # Install dependencies
 # The plugin imports only types from its dependencies, so dev dependencies are skipped.
+# A production install won't change an existing lockfile, and the one an earlier
+# release's install left here doesn't match this package.json, so start without it.
+rm -f "$PLUGIN_DEST/bun.lock" "$PLUGIN_DEST/bun.lockb"
 (cd "$PLUGIN_DEST" && bun install --silent --production)
 echo "  ✓ Dependencies installed"
 

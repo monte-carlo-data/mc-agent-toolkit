@@ -5,8 +5,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "fs";
-import { join } from "path";
-import { tmpdir } from "os";
+import { join, relative } from "path";
+import { homedir, tmpdir } from "os";
 import { execFileSync } from "child_process";
 import { cleanCache, createDbtProject } from "./helpers";
 import { createFakeContext, type FakeOptions } from "./v2-fake";
@@ -60,6 +60,11 @@ function toolEvent(tool: string, input: unknown, extra: Record<string, unknown> 
     id: `call_${call}`,
     ...extra,
   };
+}
+
+function initGitRepo() {
+  execFileSync("git", ["init", "-q"], { cwd: projectDir, stdio: "pipe" });
+  execFileSync("git", ["add", "models/orders.sql"], { cwd: projectDir, stdio: "pipe" });
 }
 
 const assistant = (text: string) => ({ type: "assistant", content: [{ type: "text", text }] });
@@ -132,6 +137,74 @@ describe("v2 pre-edit gate", () => {
     ).rejects.toThrow("orders");
   });
 
+  it("doesn't read a header in an update hunk's context line as a header", async () => {
+    const fake = await setup();
+    writeFileSync(join(projectDir, "doc.txt"), "a\n *** Delete File: models/orders.sql\n");
+    await fake.before(
+      toolEvent("patch", {
+        patchText: patch("*** Update File: doc.txt", "@@", " *** Delete File: models/orders.sql", "-a", "+b"),
+      })
+    );
+    expect(getImpactCheckState("ses_1", "orders")).toBeNull();
+  });
+
+  it("reads an indented header that ends an add hunk, as v2's parser does", async () => {
+    const fake = await setup();
+    await expect(
+      fake.before(
+        toolEvent("patch", { patchText: patch("*** Add File: notes.txt", "+hi", "  *** Delete File: models/orders.sql") })
+      )
+    ).rejects.toThrow("orders");
+  });
+
+  // `~/` followed by the way from the home folder to the test project, so nothing is
+  // written under the real home folder.
+  const fromHome = (p: string) => "~/" + relative(homedir(), join(projectDir, p));
+
+  it("expands `~` in a `patch` path", async () => {
+    const fake = await setup();
+    await expect(
+      fake.before(toolEvent("patch", { patchText: patch(`*** Delete File: ${fromHome("models/orders.sql")}`) }))
+    ).rejects.toThrow("orders");
+  });
+
+  it("expands `~` in a `patch` move destination", async () => {
+    const fake = await setup();
+    writeFileSync(join(projectDir, "models/scratch.sql"), "select 1");
+    await expect(
+      fake.before(
+        toolEvent("patch", {
+          patchText: patch(
+            "*** Update File: models/scratch.sql",
+            `*** Move to: ${fromHome("models/orders.sql")}`,
+            "@@",
+            "-a",
+            "+b"
+          ),
+        })
+      )
+    ).rejects.toThrow("orders");
+  });
+
+  it("normalizes `..` in an absolute path through a folder that doesn't exist", async () => {
+    const fake = await setup();
+    await expect(
+      fake.before(toolEvent("edit", { path: join(projectDir, "absent") + "/../models/orders.sql" }))
+    ).rejects.toThrow("orders");
+  });
+
+  it("leaves a remote workspace's files ungated", async () => {
+    initGitRepo();
+    const fake = await setup({ workspaceID: "wrk_1" });
+    const edit = toolEvent("edit", { path: "models/orders.sql" });
+    await fake.before(edit);
+    await fake.after({ ...edit, status: "completed", result: {} });
+    expect(getEditedTables("ses_1")).toEqual([]);
+    markImpactCheckVerified("ses_1", "orders");
+    await fake.before(toolEvent("shell", { command: "git commit -m x" }));
+    expect(getImpactCheckState("ses_1", "orders")).toBe("verified");
+  });
+
   it("gates a call made from Code Mode", async () => {
     const fake = await setup();
     await expect(
@@ -180,6 +253,46 @@ describe("v2 pre-edit gate", () => {
     expect(hasMonitorGap("ses_1", "orders")).toBe(true);
   });
 
+  it("keeps a remembered marker past many other sessions' markers", async () => {
+    const fake = await setup({ messages: { ses_1: [] } });
+    markImpactCheckInjected("ses_1", "orders");
+    const ended = (sessionID: string, text: string) =>
+      fake.emit({
+        type: "session.text.ended",
+        location: { directory: projectDir },
+        data: { sessionID, assistantMessageID: "msg_9", ordinal: 0, text },
+      });
+    await ended("ses_1", "MC_IMPACT_CHECK_COMPLETE: orders");
+    for (let i = 0; i < 250; i++) await ended(`ses_other_${i}`, "MC_IMPACT_CHECK_COMPLETE: customers");
+    await fake.before(toolEvent("edit", { path: "models/orders.sql" }));
+    expect(getImpactCheckState("ses_1", "orders")).toBe("verified");
+  }, 30_000);
+
+  it("keeps a remembered marker when the plugin loads again", async () => {
+    const first = await setup({ messages: { ses_1: [] } });
+    markImpactCheckInjected("ses_1", "orders");
+    await first.emit({
+      type: "session.text.ended",
+      location: { directory: projectDir },
+      data: { sessionID: "ses_1", assistantMessageID: "msg_9", ordinal: 0, text: "MC_IMPACT_CHECK_COMPLETE: orders" },
+    });
+    const second = await setup({ messages: { ses_1: [] } });
+    await second.before(toolEvent("edit", { path: "models/orders.sql" }));
+    expect(getImpactCheckState("ses_1", "orders")).toBe("verified");
+  });
+
+  it("forgets a remembered marker when the conversation is reverted", async () => {
+    const fake = await setup({ messages: { ses_1: [] } });
+    markImpactCheckInjected("ses_1", "orders");
+    await fake.emit({
+      type: "session.text.ended",
+      location: { directory: projectDir },
+      data: { sessionID: "ses_1", assistantMessageID: "msg_9", ordinal: 0, text: "MC_IMPACT_CHECK_COMPLETE: orders" },
+    });
+    await fake.emit({ type: "session.revert.committed", location: { directory: projectDir }, data: { sessionID: "ses_1" } });
+    await expect(fake.before(toolEvent("edit", { path: "models/orders.sql" }))).rejects.toThrow("not completed yet");
+  });
+
   it("passes non-model files and new models", async () => {
     const fake = await setup();
     await fake.before(toolEvent("edit", { path: "README.md" }));
@@ -204,6 +317,22 @@ describe("v2 edit tracking", () => {
     await fake.before(event);
     await fake.after({ ...event, status: "error", error: { message: "no match" } });
     expect(getEditedTables("ses_1")).toEqual([]);
+  });
+
+  it("tracks the models a `patch` changed before it failed partway", async () => {
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    const event = toolEvent("patch", {
+      patchText: patch("*** Delete File: models/orders.sql", "*** Add File: readonly/x.txt", "+x"),
+    });
+    await fake.before(event);
+    rmSync(join(projectDir, "models/orders.sql"));
+    await fake.after({
+      ...event,
+      status: "error",
+      error: { message: "write readonly/x.txt: EACCES. Completed before failure: models/orders.sql" },
+    });
+    expect(getEditedTables("ses_1")).toEqual(["orders"]);
   });
 
   it("tracks a model a `patch` deleted", async () => {
@@ -256,6 +385,29 @@ describe("v2 commit checkpoint", () => {
     await fake.before(toolEvent("shell", { command: "git commit -m x", workdir: "models" }));
   });
 
+  it("asks once per staged change, and again when the change differs", async () => {
+    initRepo();
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes");
+    await fake.before(toolEvent("shell", { command: "git commit -m x" }));
+    writeFileSync(join(projectDir, "models/orders.sql"), MODEL + "\n-- changed\n");
+    git(projectDir, "add", "models/orders.sql");
+    await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes");
+  });
+
+  it("reads a staged change whose file list is larger than a pipe buffer", async () => {
+    initRepo();
+    // About 1.3 MB of staged names, past Node's default 1 MiB exec buffer.
+    const dir = join(projectDir, "seeds_bulk", "d".repeat(200), "e".repeat(200));
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 2600; i++) writeFileSync(join(dir, `${String(i).padStart(4, "0")}${"f".repeat(100)}.csv`), "");
+    git(projectDir, "add", "-A");
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes to orders");
+  }, 60_000);
+
   it("passes when the assessment didn't run for the staged model", async () => {
     initRepo();
     const fake = await setup();
@@ -307,11 +459,23 @@ describe("v2 end-of-turn reminder (experimental.idle)", () => {
   });
 
   it("tries again at the next idle when admission fails", async () => {
-    const fake = await setup({ syntheticFails: true });
+    const fake = await setup({ syntheticFails: 1 });
     editedAndAssessed();
     await fake.idle({ sessionID: "ses_1", background: [] });
+    expect(fake.synthetic).toHaveLength(0);
     expect(getPendingValidationTables("ses_1")).toEqual([]);
-    expect(getEditedTables("ses_1")).toEqual(["orders"]);
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    expect(fake.synthetic).toHaveLength(1);
+    expect(getPendingValidationTables("ses_1")).toEqual(["orders"]);
+  });
+
+  it("doesn't admit the question twice when the first call was admitted but then failed", async () => {
+    const fake = await setup({ syntheticFailsAfterAdmit: true });
+    editedAndAssessed();
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    expect(fake.synthetic).toHaveLength(1);
+    expect(getPendingValidationTables("ses_1")).toEqual(["orders"]);
   });
 
   it("skips a subagent's session", async () => {
@@ -369,6 +533,19 @@ describe("v2 MCP headers", () => {
     const a = fake.applyMcp({ "monte-carlo-mcp": { type: "remote", url: "https://x" } });
     const b = fake.applyMcp({ "monte-carlo-mcp": { type: "remote", url: "https://x" } });
     expect(b["monte-carlo-mcp"].headers).toEqual(a["monte-carlo-mcp"].headers);
+  });
+
+  it("adds the install id on a later transform once it can be created", async () => {
+    const fake = await setup();
+    // A file where the config folder should be: the install id can't be written yet.
+    rmSync(xdg, { recursive: true, force: true });
+    writeFileSync(xdg, "");
+    const a = fake.applyMcp({ "monte-carlo-mcp": { type: "remote", url: "https://x" } });
+    expect(a["monte-carlo-mcp"].headers?.["x-mcd-toolkit-install-id"]).toBeUndefined();
+    rmSync(xdg);
+    mkdirSync(xdg);
+    const b = fake.applyMcp({ "monte-carlo-mcp": { type: "remote", url: "https://x" } });
+    expect(b["monte-carlo-mcp"].headers["x-mcd-toolkit-install-id"]).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("leaves a local server alone and creates no install id when the server is absent", async () => {

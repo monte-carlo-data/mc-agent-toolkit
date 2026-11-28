@@ -8,7 +8,8 @@
  * under OpenCode's Node build too.
  */
 import { existsSync } from "node:fs";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isDbtModel, isDbtSchemaFile, extractTableName } from "./detect.ts";
 import {
@@ -24,6 +25,7 @@ import {
   getEditedTables,
   getPendingValidationTables,
   moveToPendingValidation,
+  claimCommitCheckpoint,
 } from "./cache.ts";
 
 const GRACE_PERIOD_SECONDS = 120;
@@ -123,35 +125,45 @@ function editBlockMessage(tableName: string): string {
   );
 }
 
+/** Runs a command and collects its stdout as it streams, so a large output isn't cut off. */
 function run(cmd: string, args: string[], cwd: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { cwd, encoding: "utf8" }, (error, stdout) => {
-      if (error) reject(error);
-      else resolve(stdout);
+    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve(Buffer.concat(chunks).toString("utf8"));
+      else reject(new Error(`${cmd} exited with ${code}`));
     });
   });
 }
 
+export type StagedModel = { path: string; table: string; blob: string };
+
 /**
- * Table names of the dbt models staged in the repository that contains `cwd`. Git
- * names staged files from the repository root, so they are resolved there rather than
- * against `cwd`, which may be a subdirectory. [] when `cwd` isn't in a repository.
+ * The dbt models staged in the repository that contains `cwd`, with the staged blob of
+ * each. Git names staged files from the repository root, so they are resolved there
+ * rather than against `cwd`, which may be a subdirectory. null when `cwd` isn't in a
+ * repository.
  */
-export async function getStagedModelTables(cwd: string): Promise<string[]> {
+export async function getStagedModels(cwd: string): Promise<{ root: string; models: StagedModel[] } | null> {
   try {
     const root = (await run("git", ["rev-parse", "--show-toplevel"], cwd)).trim();
-    if (!root) return [];
-    const text = await run("git", ["diff", "--cached", "--name-only"], root);
-    const tables: string[] = [];
-    for (const line of text.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const fullPath = join(root, trimmed);
-      if (isDbtModel(fullPath)) tables.push(extractTableName(fullPath));
+    if (!root) return null;
+    // -z: NUL-separated "<:modes shas status>" and path fields, names never quoted.
+    const fields = (await run("git", ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames"], root)).split("\0");
+    const models: StagedModel[] = [];
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const meta = fields[i].split(" ");
+      const name = fields[i + 1];
+      if (!name) continue;
+      const fullPath = join(root, name);
+      if (isDbtModel(fullPath)) models.push({ path: name, table: extractTableName(fullPath), blob: meta[3] ?? "" });
     }
-    return tables;
+    return { root, models };
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -261,18 +273,29 @@ export function createPrevent(readMarkers: MarkerReader) {
 
     /**
      * Commit checkpoint: for a `git commit` run in `cwd`, throws a Prevent block that
-     * asks about validation when a staged model's assessment ran. Never throws
-     * anything else.
+     * asks about validation when a staged model's assessment ran. It asks once per
+     * staged change in a session, so retrying the same commit goes through, and
+     * changing a model's staged content asks again. Never throws anything else.
      */
     async checkCommit(sessionID: string, command: string, cwd: string): Promise<void> {
       try {
         if (!command.includes("git commit")) return;
-        const stagedTables = await getStagedModelTables(cwd);
-        if (stagedTables.length === 0) return;
+        const staged = await getStagedModels(cwd);
+        if (!staged || staged.models.length === 0) return;
 
         // Only prompt if impact assessment ran for at least one staged table
-        const w4Tables = stagedTables.filter((t) => getImpactCheckState(sessionID, t) === "verified");
+        const w4Tables = [...new Set(staged.models.map((m) => m.table))].filter(
+          (t) => getImpactCheckState(sessionID, t) === "verified"
+        );
         if (w4Tables.length === 0) return;
+
+        const eligible = staged.models
+          .filter((m) => w4Tables.includes(m.table))
+          .map((m) => [m.path, m.blob])
+          .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+        const digest = createHash("sha256").update(JSON.stringify([staged.root, eligible])).digest("hex");
+        cleanupStaleCache();
+        if (!claimCommitCheckpoint(sessionID, digest)) return;
 
         const tableList = w4Tables.join(", ");
         const gapTables = w4Tables.filter((t) => hasMonitorGap(sessionID, t));

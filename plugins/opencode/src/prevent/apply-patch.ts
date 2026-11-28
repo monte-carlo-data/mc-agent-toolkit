@@ -74,8 +74,10 @@ const END_OF_FILE = "*** End of File";
 /**
  * Operations in a patch for OpenCode 2.x's `patch` tool, following its parser
  * (`parse` in anomalyco/opencode v2.4.1, packages/util/src/patch.ts): headers match
- * by trimmed line, `*** End of File` lines may sit between an Update header and its
- * Move, and the Move line keeps its leading whitespace significant. Where 2.x would
+ * by trimmed line, except inside an Update hunk, where a line starting with a space is
+ * context and only a header at the start of the line ends the hunk. `*** End of File`
+ * lines may sit between an Update header and its Move, and the Move line keeps its
+ * leading whitespace significant. Where 2.x would
  * reject the patch the result may name more files than it would touch, which only
  * gates a call that is going to fail anyway.
  */
@@ -93,11 +95,13 @@ export function parsePatchOpsV2(patchText: unknown): PatchOp[] {
   if (begin === -1 || end === -1 || begin >= end) return [];
 
   const ops: PatchOp[] = [];
+  let inUpdate = false;
   for (let i = begin + 1; i < end; i++) {
-    const found = header(lines[i].trim());
+    const found = header(inUpdate ? lines[i].trimEnd() : lines[i].trim());
     if (!found) continue;
     const [kind, path] = found;
     const op: PatchOp = { kind, path };
+    inUpdate = kind === "update";
     if (kind === "update") {
       let next = i + 1;
       while (next < end && lines[next].trimEnd() === END_OF_FILE) next++;

@@ -14,8 +14,12 @@ export type FakeOptions = {
   messages?: Record<string, unknown[]>;
   /** Parent of each child session. */
   parents?: Record<string, string>;
-  /** Make `session.synthetic` reject. */
-  syntheticFails?: boolean;
+  /** Make the next N `session.synthetic` calls reject before admitting anything. */
+  syntheticFails?: number;
+  /** Make `session.synthetic` admit the message, then reject (an interrupted call). */
+  syntheticFailsAfterAdmit?: boolean;
+  /** The plugin instance's remote workspace, if any. */
+  workspaceID?: string;
 };
 
 export function createFakeContext(options: FakeOptions) {
@@ -24,10 +28,14 @@ export function createFakeContext(options: FakeOptions) {
   const mcpTransforms: Array<(editor: any) => void> = [];
   const synthetic: any[] = [];
   const contextCalls: string[] = [];
+  let failures = options.syntheticFails ?? 0;
   const subscribers = new Set<{ push: (event: any) => void; types?: Set<string> }>();
 
   const ctx = {
-    location: { directory: options.directory },
+    location: {
+      directory: options.directory,
+      ...(options.workspaceID ? { workspaceID: options.workspaceID } : {}),
+    },
     tool: {
       hook: async (name: string, callback: Hook) => {
         toolHooks.set(name, callback);
@@ -44,12 +52,24 @@ export function createFakeContext(options: FakeOptions) {
         return options.messages?.[sessionID] ?? [];
       },
       synthetic: async (input: any) => {
-        if (options.syntheticFails) throw new Error("admission failed");
+        if (failures > 0) {
+          failures--;
+          throw new Error("admission failed");
+        }
+        // Admitted: OpenCode stores it in the session, where context() returns it.
         synthetic.push(input);
+        const messages = (options.messages ??= {});
+        (messages[input.sessionID] ??= []).push({
+          type: "synthetic",
+          text: input.text,
+          ...(input.metadata ? { metadata: input.metadata } : {}),
+        });
+        if (options.syntheticFailsAfterAdmit) throw new Error("interrupted after admission");
         return {};
       },
       get: async ({ sessionID }: { sessionID: string }) => ({
         id: sessionID,
+        location: { directory: options.directory },
         ...(options.parents?.[sessionID] ? { parentID: options.parents[sessionID] } : {}),
       }),
     },

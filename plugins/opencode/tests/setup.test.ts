@@ -4,13 +4,16 @@
  * `session.created` runs the real install beacon.
  */
 import { describe, it, expect } from "bun:test";
-import { homedir, tmpdir } from "os";
+import { homedir } from "os";
+import { join } from "path";
 import { idsDir } from "../src/telemetry/install-beacon";
 
 describe("test isolation", () => {
   it("keeps toolkit ids out of the real OpenCode config", () => {
-    expect(idsDir().startsWith(homedir())).toBe(false);
-    expect(idsDir().startsWith(tmpdir())).toBe(true);
+    // The preload points the config home at its private temp dir, which may itself be
+    // under HOME in a sandbox, so compare with the real config path, not with HOME.
+    expect(idsDir()).toBe(join(process.env.TMPDIR!, "config", "opencode", "mc-agent-toolkit"));
+    expect(idsDir()).not.toBe(join(homedir(), ".config", "opencode", "mc-agent-toolkit"));
   });
 
   it("sends beacons to a local address, never production", () => {

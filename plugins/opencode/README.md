@@ -127,23 +127,25 @@ One module serves both OpenCode versions: its default export carries `server` fo
 | Hook            | OpenCode 1.x                                             | OpenCode 2.x                                            | Behavior                                                |
 | --------------- | -------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------- |
 | Pre-edit gate   | `tool.execute.before` (edit/write/apply_patch/multiedit) | `ctx.tool.hook("execute.before")` (edit/write/patch)    | Blocks dbt model edits until impact assessment verified |
-| Edit tracker    | `tool.execute.after` (edit/write/apply_patch/multiedit)  | `ctx.tool.hook("execute.after")`, completed calls only  | Silently accumulates edited table names                 |
-| Pre-commit gate | `tool.execute.before` (bash with `git commit`)           | `ctx.tool.hook("execute.before")` (shell with `git commit`) | Prompts for validation on staged dbt files          |
+| Edit tracker    | `tool.execute.after` (edit/write/apply_patch/multiedit)  | `ctx.tool.hook("execute.after")` (edit/write/patch)     | Silently accumulates edited table names                 |
+| Pre-commit gate | `tool.execute.before` (bash with `git commit`)           | `ctx.tool.hook("execute.before")` (shell with `git commit`) | Asks about validation once per staged change    |
 | Turn-end prompt | `session.idle` event                                     | `ctx.session.hook("experimental.idle")`                 | Reminds about validation queries and monitor coverage   |
 | MCP headers     | `config` hook                                            | `ctx.mcp.transform`                                     | Adds the toolkit telemetry headers                      |
 
 The turn-end reminder behaves differently on the two versions. On OpenCode 1.x it is added to the session without a reply, and the agent sees it on your next message. On OpenCode 2.x it is added just before the session goes idle, so the agent takes one more step and asks you the question, as in Claude Code. OpenCode 2.x's idle hook is marked experimental. The reminder isn't sent to a subagent's session, and it waits while the session's own shell or subagent is still running.
 
-On OpenCode 2.x the completion marker counts only in the agent's own reply text, not in your messages. Markers are also remembered from the event stream, so one written before the session was compacted still counts.
+On OpenCode 2.x the completion marker counts only in the agent's own reply text, not in your messages. Markers are also kept from the event stream in Prevent's session cache, so one written before the session was compacted still counts, also after OpenCode restarts. Reverting the conversation forgets the kept markers; markers still in the conversation count again.
 
-OpenCode 2.x can run plugins under Node instead of Bun. The plugin's sources load under Node (CI runs `bun run test:node`), but only the regular, Bun-based OpenCode 2.x build is tested end to end. Paths are checked on this machine: a session on a remote OpenCode workspace isn't gated.
+The pre-commit gate asks once for each staged change in a session: retrying the same commit goes through, and changing a staged model's content asks again.
+
+OpenCode 2.x can run plugins under Node instead of Bun. The plugin's sources load under Node (CI runs `bun run test:node`), but only the regular, Bun-based OpenCode 2.x build is tested end to end. Paths are checked on this machine: OpenCode loads the plugin once per location, and on a remote workspace's location nothing is gated.
 
 State is managed via temp files under `$TMPDIR/mc_prevent_*` with a three-state machine:
 
 - `absent` → `injected` (instruction sent, waiting for completion)
 - `injected` → `verified` (completion marker found in session messages)
 
-An `apply_patch` call (`patch` on OpenCode 2.x) can touch several files. The pre-edit gate checks every file the patch adds, updates, deletes or moves, including the destination of a `*** Move to:`, so moving a file onto an existing model is gated for that model. Patch paths are resolved against the session directory, as OpenCode does. After the patch runs, the edit tracker counts the files OpenCode 1.x reports it changed; OpenCode 2.x's `patch` reports none, so the tracker reads them from the patch. This holds for every edit tool: a SQL file an edit deleted, moved away or overwrote with plain SQL counts only if it was a dbt model just before the edit ran.
+An `apply_patch` call (`patch` on OpenCode 2.x) can touch several files. The pre-edit gate checks every file the patch adds, updates, deletes or moves, including the destination of a `*** Move to:`, so moving a file onto an existing model is gated for that model. Patch paths are resolved against the session directory, as OpenCode does. After the patch runs, the edit tracker counts the files OpenCode 1.x reports it changed. On OpenCode 2.x it reads them from the patch, which also gives the source of a move; if a 2.x `patch` fails partway, the files it names are still checked, since the ones before the failure were changed. This holds for every edit tool: a SQL file an edit deleted, moved away or overwrote with plain SQL counts only if it was a dbt model just before the edit ran.
 
 All hooks are wrapped in error handling — failures never block the engineer.
 
@@ -156,7 +158,7 @@ All hooks are wrapped in error handling — failures never block the engineer.
 | Pre-edit gate       | `PreToolUse` hook with deny decision | Tool `execute.before` hook with thrown error |
 | Transcript scanning | Reads transcript file                | Reads session messages through OpenCode's API |
 | Turn-end prompt     | `Stop` hook with block decision      | 1.x: message without a reply; 2.x: message the agent answers |
-| Git staged files    | `subprocess.run(["git", ...])`       | `execFile("git", ...)` from `node:child_process` |
+| Git staged files    | `subprocess.run(["git", ...])`       | `spawn("git", ...)` from `node:child_process` |
 
 ## Troubleshooting
 

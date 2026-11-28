@@ -37,6 +37,8 @@ const MG_PREFIX = "mc_prevent_mg_";
 const TURN_PREFIX = "mc_prevent_turn_";
 const PENDING_PREFIX = "mc_prevent_pending_";
 const DBT_CONFIG_PREFIX = "mc_prevent_dbt_config_";
+const MARKERS_PREFIX = "mc_prevent_markers_";
+const COMMITCP_PREFIX = "mc_prevent_commitcp_";
 const CLEANUP_MARKER = "mc_prevent_last_cleanup";
 
 const ALL_PREFIXES = [
@@ -45,6 +47,8 @@ const ALL_PREFIXES = [
   TURN_PREFIX,
   PENDING_PREFIX,
   DBT_CONFIG_PREFIX,
+  MARKERS_PREFIX,
+  COMMITCP_PREFIX,
 ];
 const STALE_THRESHOLD_SECONDS = 6 * 3600; // 6 hours
 
@@ -97,6 +101,53 @@ function pendingPath(sessionId: string): string {
 
 function mgPath(sessionId: string, tableName: string): string {
   return join(CACHE_DIR, `${MG_PREFIX}${validateSessionId(sessionId)}_${tableName}`);
+}
+
+// --- Completion markers seen on OpenCode 2's event stream ---
+
+function markersPath(sessionId: string): string {
+  return join(CACHE_DIR, `${MARKERS_PREFIX}${validateSessionId(sessionId)}`);
+}
+
+/** Keeps marker lines the assistant wrote, so they outlast a compaction and a reload. */
+export function rememberMarkerLines(sessionId: string, lines: string[]): void {
+  if (lines.length === 0) return;
+  appendSecure(markersPath(sessionId), lines.map((l) => l.replace(/\n/g, " ")).join("\n") + "\n");
+}
+
+export function getRememberedMarkerLines(sessionId: string): string[] {
+  try {
+    return readFileSync(markersPath(sessionId), "utf8").split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function forgetMarkerLines(sessionId: string): void {
+  try {
+    unlinkSync(markersPath(sessionId));
+  } catch {
+    // Nothing remembered
+  }
+}
+
+// --- Commit checkpoint claims ---
+
+/**
+ * Records that the commit checkpoint for one staged change was shown in this session.
+ * True only for the first caller: the file is created exclusively. `digest` is a
+ * sha256 hex string.
+ */
+export function claimCommitCheckpoint(sessionId: string, digest: string): boolean {
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error(`Invalid digest: ${digest}`);
+  const path = join(CACHE_DIR, `${COMMITCP_PREFIX}${validateSessionId(sessionId)}_${digest}`);
+  try {
+    closeSync(openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, FILE_PERMISSIONS));
+    return true;
+  } catch (e: any) {
+    if (e?.code === "EEXIST") return false;
+    throw e;
+  }
 }
 
 // --- Impact check three-state marker ---

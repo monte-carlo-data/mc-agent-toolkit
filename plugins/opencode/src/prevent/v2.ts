@@ -14,33 +14,42 @@
  * v2 names its built-in tools `edit`, `write` and `patch` (with `path` / `patchText`)
  * and `shell` (`command`, optional `workdir`). Its input-repair plugin rewrites `bash`
  * to `shell` before this hook runs. Paths are resolved against the session's
- * directory on this machine; a session on a remote workspace isn't checked.
+ * directory on this machine. OpenCode loads a plugin once per location; on a remote
+ * workspace's location the files aren't on this machine, so nothing is gated there.
  */
 import type { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { join, resolve } from "node:path";
 import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/install-beacon.ts";
-import { parsePatchOpsV2, patchPaths } from "./apply-patch.ts";
+import { parsePatchOpsV2 } from "./apply-patch.ts";
 import { createPrevent, findMarkers } from "./core.ts";
+import { forgetMarkerLines, getRememberedMarkerLines, rememberMarkerLines } from "./cache.ts";
 
 type Context = Plugin.Context;
 
 const EDIT_TOOLS = new Set(["edit", "write", "patch"]);
 const SHELL_TOOL = "shell";
 const MARKER_LINE = /MC_(?:IMPACT_CHECK_COMPLETE|MONITOR_GAP): \S+/g;
-// Sessions whose markers are kept in memory; the oldest is dropped past this.
-const MAX_MARKER_SESSIONS = 200;
 const REMINDER_DESCRIPTION = "Monte Carlo Prevent: validation reminder";
+const REMINDER_SOURCE = "mc-prevent";
 
-/** `path` resolved the way OpenCode resolves a tool path: `~` is home, relative is `base`. */
+/**
+ * `path` resolved the way OpenCode resolves a tool path (`resolvePath` in
+ * packages/core/src/file-access.ts): `~` is home, then lexically against `base`, so
+ * `..` is normalized whether or not the folders in between exist.
+ */
 function resolvePath(path: string, base: string): string {
   if (path === "~") return homedir();
-  if (path.startsWith("~/")) return join(homedir(), path.slice(2));
-  return isAbsolute(path) ? path : resolve(base, path);
+  if (path.startsWith("~/")) return resolve(base, join(homedir(), path.slice(2)));
+  return resolve(base, path);
 }
 
 function editedPaths(tool: string, input: any, base: string): string[] {
-  if (tool === "patch") return patchPaths(parsePatchOpsV2(input?.patchText), base);
+  if (tool === "patch") {
+    const paths = parsePatchOpsV2(input?.patchText).flatMap((op) => (op.movePath ? [op.path, op.movePath] : [op.path]));
+    return [...new Set(paths.map((p) => resolvePath(p, base)))];
+  }
   const path = input?.path;
   return typeof path === "string" && path ? [resolvePath(path, base)] : [];
 }
@@ -55,25 +64,16 @@ function assistantText(message: any): string[] {
 
 export async function setup(ctx: Context) {
   const controller = new AbortController();
+  // A remote workspace's files aren't on this machine (see the header comment).
+  const remote = Boolean((ctx.location as any)?.workspaceID);
 
-  // Marker lines the assistant wrote, per session, from the event stream. The session
-  // context the gate reads starts at the latest compaction, so a marker written before
-  // one would otherwise be lost.
-  const seenMarkers = new Map<string, string[]>();
-  function rememberMarkers(sessionID: string, text: string) {
-    const lines = text.match(MARKER_LINE);
-    if (!lines) return;
-    const known = seenMarkers.get(sessionID) ?? [];
-    seenMarkers.delete(sessionID);
-    seenMarkers.set(sessionID, [...known, ...lines]);
-    for (const k of seenMarkers.keys()) {
-      if (seenMarkers.size <= MAX_MARKER_SESSIONS) break;
-      seenMarkers.delete(k);
-    }
-  }
-
+  // Marker lines the assistant wrote, per session, from the event stream, kept in
+  // Prevent's session cache. The session context the gate reads starts at the latest
+  // compaction, so a marker written before one would otherwise be lost. A committed
+  // revert forgets them, since it can remove the message that held them; markers still
+  // in the context count again.
   const prevent = createPrevent(async (sessionID, tableName) => {
-    const texts = [...(seenMarkers.get(sessionID) ?? [])];
+    const texts = getRememberedMarkerLines(sessionID);
     try {
       const messages = await ctx.session.context({ sessionID });
       for (const message of messages ?? []) texts.push(...assistantText(message));
@@ -96,7 +96,7 @@ export async function setup(ctx: Context) {
 
   await ctx.tool.hook("execute.before", async (event) => {
     const { tool, sessionID, id } = event;
-    if (!EDIT_TOOLS.has(tool) && tool !== SHELL_TOOL) return;
+    if (remote || (!EDIT_TOOLS.has(tool) && tool !== SHELL_TOOL)) return;
     let filePaths: string[] = [];
     let command = "";
     let cwd = "";
@@ -117,8 +117,11 @@ export async function setup(ctx: Context) {
 
   await ctx.tool.hook("execute.after", async (event) => {
     try {
-      if (!EDIT_TOOLS.has(event.tool)) return;
-      if (event.status !== "completed") {
+      if (remote || !EDIT_TOOLS.has(event.tool)) return;
+      // A failed `patch` may have applied its first files before the one that failed
+      // (OpenCode applies them in order), so its files are still checked: tracking
+      // counts a file only if it is a model now or was one before the call.
+      if (event.status !== "completed" && event.tool !== "patch") {
         prevent.dropCall(event.sessionID, event.id);
         return;
       }
@@ -128,6 +131,9 @@ export async function setup(ctx: Context) {
       // Never block on error
     }
   });
+
+  // The question being delivered, per session, until OpenCode admits it.
+  const pendingReminders = new Map<string, { id: string; text: string }>();
 
   await ctx.session.hook("experimental.idle", async (event) => {
     try {
@@ -139,8 +145,28 @@ export async function setup(ctx: Context) {
 
       const reminder = prevent.turnEndReminder(sessionID);
       if (!reminder) return;
-      await ctx.session.synthetic({ sessionID, text: reminder.text, description: REMINDER_DESCRIPTION });
+      // A call that failed after OpenCode admitted the message leaves the question in
+      // the session; find it by its id rather than ask twice.
+      let pending = pendingReminders.get(sessionID);
+      if (pending?.text !== reminder.text) {
+        pending = { id: randomUUID(), text: reminder.text };
+        pendingReminders.set(sessionID, pending);
+      }
+      const reminderID = pending.id;
+      const messages: any[] = await ctx.session.context({ sessionID }).catch(() => []);
+      const admitted = (messages ?? []).some(
+        (m) => m?.metadata?.source === REMINDER_SOURCE && m.metadata.reminderID === reminderID
+      );
+      if (!admitted) {
+        await ctx.session.synthetic({
+          sessionID,
+          text: reminder.text,
+          description: REMINDER_DESCRIPTION,
+          metadata: { source: REMINDER_SOURCE, reminderID },
+        });
+      }
       // Only once it is admitted, so a failed admission is retried at the next idle.
+      pendingReminders.delete(sessionID);
       prevent.markReminded(sessionID, reminder);
     } catch {
       // Best-effort; the SKILL.md instructions are the fallback
@@ -149,12 +175,13 @@ export async function setup(ctx: Context) {
 
   // Headers are computed on the first transform that finds the remote server, so no
   // install id is created when it isn't configured, and replays reuse the same value.
+  // A result without the install id (it couldn't be created yet) is computed again.
   let headers: Record<string, string> | undefined;
   await ctx.mcp.transform((editor) => {
     try {
       editor.update("monte-carlo-mcp", (server) => {
         if (server.type !== "remote") return;
-        headers ??= buildToolkitHeaders();
+        if (!headers?.["x-mcd-toolkit-install-id"]) headers = buildToolkitHeaders();
         if (Object.keys(headers).length > 0) server.headers = { ...(server.headers ?? {}), ...headers };
       });
     } catch {
@@ -164,13 +191,15 @@ export async function setup(ctx: Context) {
 
   void (async () => {
     const events = ctx.event.subscribe({
-      types: ["session.created", "session.text.ended"],
+      types: ["session.created", "session.text.ended", "session.revert.committed"],
       signal: controller.signal,
     });
     for await (const event of events) {
       try {
         if (event.type === "session.text.ended") {
-          rememberMarkers(event.data.sessionID, event.data.text);
+          rememberMarkerLines(event.data.sessionID, event.data.text.match(MARKER_LINE) ?? []);
+        } else if (event.type === "session.revert.committed") {
+          forgetMarkerLines(event.data.sessionID);
         } else if (event.type === "session.created") {
           if (event.location && event.location.directory !== ctx.location.directory) continue;
           void ensureToolkitIdsAndBeacon().catch(() => {});

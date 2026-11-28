@@ -886,8 +886,7 @@ describe("PreCommitGate (tool.execute.before on bash)", () => {
 
   it("passes through git commit with no staged dbt files", async () => {
     const { hooks } = await getHooks();
-    // Bun.spawn runs `git diff --cached` in tmpDir which has no git repo,
-    // so getStagedModelTables returns [] — no staged files → passes through
+    // tmpDir isn't in a git repository, so nothing is staged and the commit passes
     await hooks["tool.execute.before"]!(
       { tool: "bash", sessionID: "s1", callID: "c1" },
       { args: { command: "git commit -m 'test'" } }
@@ -911,10 +910,27 @@ describe("PreCommitGate (tool.execute.before on bash)", () => {
     ).rejects.toThrow("Committing changes to orders");
   });
 
+  it("lets a retry of the same staged change through", async () => {
+    const { projectDir } = createDbtProject(tmpDir, {
+      models: { "orders.sql": "SELECT * FROM {{ ref('raw') }}" },
+    });
+    execFileSync("git", ["init", "-q"], { cwd: projectDir });
+    execFileSync("git", ["add", "models/orders.sql"], { cwd: projectDir });
+    markImpactCheckVerified("s1", "orders");
+    const { hooks } = await getHooks({}, { directory: projectDir, worktree: projectDir });
+    const commit = () =>
+      hooks["tool.execute.before"]!(
+        { tool: "bash", sessionID: "s1", callID: "c1" },
+        { args: { command: "git commit -m 'test'" } }
+      );
+    await expect(commit()).rejects.toThrow("Committing changes to orders");
+    await commit();
+  });
+
   it("passes through git commit when W4 not ran", async () => {
     const { hooks } = await getHooks();
     // Even if there were staged files, no W4 ran → passes through.
-    // getStagedModelTables returns [] here (no git repo in tmpDir).
+    // Nothing is staged here: tmpDir isn't in a git repository.
     await hooks["tool.execute.before"]!(
       { tool: "bash", sessionID: "s1", callID: "c1" },
       { args: { command: "git commit -m 'test'" } }

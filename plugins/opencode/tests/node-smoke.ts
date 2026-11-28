@@ -13,7 +13,10 @@ import { createDbtProject } from "./prevent/helpers.ts";
 import { createFakeContext } from "./prevent/v2-fake.ts";
 
 const sandbox = mkdtempSync(join(tmpdir(), "mc-node-smoke-"));
-process.env.TMPDIR = sandbox;
+// Prevent keeps its state in os.tmpdir(), which reads TMPDIR on POSIX and TEMP or TMP
+// on Windows. Point all three at the sandbox so runs never share state.
+process.env.TMPDIR = process.env.TEMP = process.env.TMP = sandbox;
+const SESSION = `ses_smoke_${process.pid}_${Date.now()}`;
 process.env.XDG_CONFIG_HOME = join(sandbox, "config");
 delete process.env.MC_AGENT_TOOLKIT_TELEMETRY_DISABLED;
 
@@ -33,7 +36,7 @@ try {
     tool,
     input,
     codemode: false,
-    sessionID: "ses_smoke",
+    sessionID: SESSION,
     agent: "build",
     messageID: "msg_smoke",
     id,
@@ -47,7 +50,7 @@ try {
 
   // Commit checkpoint: runs git through node:child_process.
   const { markImpactCheckVerified } = await import("../src/prevent/cache.ts");
-  markImpactCheckVerified("ses_smoke", "orders");
+  markImpactCheckVerified(SESSION, "orders");
   execFileSync("git", ["init", "-q"], { cwd: projectDir });
   execFileSync("git", ["add", "models/orders.sql"], { cwd: projectDir });
   await assert.rejects(
