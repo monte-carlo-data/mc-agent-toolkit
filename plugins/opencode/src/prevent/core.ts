@@ -35,7 +35,7 @@ const BLOCK_PREFIX = "Monte Carlo Prevent:";
 // because a call can wait on OpenCode's edit-permission prompt for any length of time.
 export const MAX_CALL_RECORDS = 500;
 
-/** The key a tool call's record is stored under; the entries share it so they agree. */
+/** Map key for one tool call: call ids are unique only within a session. */
 export function callKey(sessionID: string, callID: string): string {
   return `${sessionID}\0${callID}`;
 }
@@ -217,15 +217,49 @@ export function createPrevent(readMarkers: MarkerReader) {
       }
     },
 
-    /** Post-edit tracking: records the tables a finished call changed. Never throws. */
-    trackEdit(sessionID: string, callID: string, filePaths: string[]): void {
+    /**
+     * Post-edit tracking: records the tables a finished call changed and returns them
+     * (those recorded by this call, in order). Never throws.
+     */
+    trackEdit(sessionID: string, callID: string, filePaths: string[]): string[] {
+      const recorded: string[] = [];
       try {
         const key = callKey(sessionID, callID);
         const wasModel = wasModelByCall.get(key);
         wasModelByCall.delete(key);
         for (const filePath of filePaths) {
           const table = trackedTable(filePath, wasModel);
-          if (table !== null) addEditedTable(sessionID, table);
+          if (table === null) continue;
+          addEditedTable(sessionID, table);
+          if (!recorded.includes(table)) recorded.push(table);
+        }
+      } catch {
+        // Never block on error
+      }
+      return recorded;
+    },
+
+    /**
+     * Carries a subagent's edits to the session that can ask about them: `tables` are
+     * the ones the child's call just recorded. The child's assessment state is copied
+     * as is, never downgrading the root, so the root can edit what the child assessed
+     * without assessing again, and its commit checkpoint asks about verified tables.
+     * A monitor gap the child found is marked on the root for the same question.
+     */
+    propagate(childID: string, rootID: string, tables: string[]): void {
+      try {
+        for (const table of tables) {
+          addEditedTable(rootID, table);
+          const state = getImpactCheckState(childID, table);
+          const rootState = getImpactCheckState(rootID, table);
+          if (state === "verified") {
+            if (rootState !== "verified") markImpactCheckVerified(rootID, table);
+          } else if (state === "injected" && rootState === null) {
+            markImpactCheckInjected(rootID, table);
+          }
+          if (hasMonitorGap(childID, table) && !hasMonitorGap(rootID, table)) {
+            markMonitorGap(rootID, table);
+          }
         }
       } catch {
         // Never block on error

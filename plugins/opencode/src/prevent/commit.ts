@@ -13,15 +13,19 @@ import { isDbtModel, extractTableName } from "./detect.ts";
  * Runs git, feeding it `input`, and collects its stdout as it streams.
  *
  * The checkpoint runs before the user approves the shell call, in whatever repository
- * the command points at, so that repository's config is untrusted: `core.fsmonitor`
- * would run its command on `git diff`. Overriding it here covers every call site.
- * GIT_OPTIONAL_LOCKS=0 keeps these read-only commands from refreshing the index.
+ * the command points at, so that repository's config is untrusted. Two vectors are
+ * closed here for every call site: `core.fsmonitor` would run its command on `git diff`,
+ * and a partial clone's lazy fetch of a missing object would use the repo's own transport
+ * config (`core.sshCommand`, credential helpers). GIT_NO_LAZY_FETCH stops the fetch; older
+ * git ignores it, so `protocol.allow=never` also refuses any transport, which the
+ * checkpoint never needs. GIT_OPTIONAL_LOCKS=0 keeps these read-only commands from
+ * refreshing the index.
  */
 function runGit(args: string[], cwd: string, input?: string): Promise<Buffer> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn("git", ["-c", "core.fsmonitor=false", ...args], {
+    const child = spawn("git", ["-c", "core.fsmonitor=false", "-c", "protocol.allow=never", ...args], {
       cwd,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" },
       stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
     });
     const chunks: Buffer[] = [];
@@ -152,6 +156,12 @@ const DRY_RUN_OPTIONS = new Set(["--dry-run", "--short", "--long", "--porcelain"
 // `cd` options; the target is the word after them
 const CD_OPTIONS = new Set(["-P", "-L", "-e", "-@"]);
 
+let home: () => string = homedir;
+/** Test hook: Bun caches os.homedir(), so tests point `~` somewhere else through this. */
+export function setHomeForTests(fn?: () => string): void {
+  home = fn ?? homedir;
+}
+
 /**
  * The folder a `cd` / `git -C` target names when run from `from`, or null when it can't
  * be known statically: the shell would expand a variable or substitution we don't see, or
@@ -159,7 +169,7 @@ const CD_OPTIONS = new Set(["-P", "-L", "-e", "-@"]);
  */
 function resolveTarget(from: string, target: string): string | null {
   if (target.includes("$") || target.includes("`")) return null;
-  const expanded = target === "~" ? homedir() : target.startsWith("~/") ? join(homedir(), target.slice(2)) : target;
+  const expanded = target === "~" ? home() : target.startsWith("~/") ? join(home(), target.slice(2)) : target;
   const dir = resolve(from, expanded);
   try {
     return existsSync(dir) && statSync(dir).isDirectory() ? dir : null;
@@ -185,7 +195,7 @@ export function commitDirectory(command: string, cwd: string): string | null {
       while (CD_OPTIONS.has(words[j])) j++;
       if (words[j] === "--") j++;
       // Bare `cd` goes home; `cd -` goes back to a folder we don't track.
-      const target = words[j] === undefined ? homedir() : words[j] === "-" ? null : resolveTarget(dir, words[j]);
+      const target = words[j] === undefined ? home() : words[j] === "-" ? null : resolveTarget(dir, words[j]);
       if (target !== null) dir = target;
       continue;
     }

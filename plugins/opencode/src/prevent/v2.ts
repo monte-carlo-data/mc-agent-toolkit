@@ -1,10 +1,13 @@
 /**
  * Monte Carlo Prevent for OpenCode v2 (the `setup` entry, `@opencode/plugin`).
  *
- * The same behavior as the v1 entry (./v1.ts), on v2's API:
+ * The same checks as the v1 entry (./v1.ts), on v2's API:
  * - pre-edit gate and commit checkpoint: `ctx.tool.hook("execute.before")`; a thrown
  *   error rejects the call and reaches the model as its result
- * - edit tracking: `ctx.tool.hook("execute.after")`: completed calls and failed patches
+ * - edit tracking: `ctx.tool.hook("execute.after")`: completed calls, and the files a
+ *   failed `patch` wrote
+ * - a subagent runs in a child session whose idle is skipped, so its edits are asked
+ *   about in the root session (v1 asks in the subagent's own session)
  * - end-of-turn reminder: `ctx.session.hook("experimental.idle")` admits the question
  *   as a synthetic message, so the model takes one more step and asks it (like Claude
  *   Code's Stop hook; v1 adds it without a reply)
@@ -26,16 +29,12 @@ import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/ins
 import { parsePatchOpsV2 } from "./apply-patch.ts";
 import { createPrevent, findMarkers, callKey, remember } from "./core.ts";
 import {
-  addEditedTable,
   clearImpactChecks,
   clearPendingReminder,
   clearPendingValidation,
   forgetMarkerLines,
-  getEditedTables,
-  getImpactCheckState,
   getPendingReminder,
   getRememberedMarkerLines,
-  markImpactCheckInjected,
   rememberMarkerLines,
   setPendingReminder,
 } from "./cache.ts";
@@ -170,6 +169,7 @@ export async function setup(ctx: Context) {
   }
 
   const MAX_ROOTS = 256;
+  const MAX_SUBAGENT_DEPTH = 16;
   const roots = new Map<string, string>();
 
   /** The top of `sessionID`'s subagent chain; the session itself when it can't be read. */
@@ -178,7 +178,7 @@ export async function setup(ctx: Context) {
     if (known) return known;
     let current = sessionID;
     try {
-      for (let depth = 0; depth < 16; depth++) {
+      for (let depth = 0; depth < MAX_SUBAGENT_DEPTH; depth++) {
         const info: any = await ctx.session.get({ sessionID: current });
         const parent = info?.parentID;
         if (typeof parent !== "string" || !parent || parent === current) break;
@@ -192,21 +192,15 @@ export async function setup(ctx: Context) {
   }
 
   /**
-   * Records the call's edits for the session, and for a subagent also under its root
+   * Records the call's edits for the session, and for a subagent also in its root
    * session: the subagent's idle is skipped, so only the root can ask about its models.
-   * The root's gate is unchanged: an assessed table counts as asked for there, not
-   * as verified.
+   * The root takes over the subagent's assessment state, so its own gate lets it edit
+   * those models without assessing them again.
    */
   async function trackEdit(sessionID: string, callID: string, filePaths: string[]): Promise<void> {
-    prevent.trackEdit(sessionID, callID, filePaths);
+    const tables = prevent.trackEdit(sessionID, callID, filePaths);
     const root = await rootSession(sessionID);
-    if (root === sessionID) return;
-    for (const table of getEditedTables(sessionID)) {
-      addEditedTable(root, table);
-      if (getImpactCheckState(sessionID, table) !== null && getImpactCheckState(root, table) === null) {
-        markImpactCheckInjected(root, table);
-      }
-    }
+    if (root !== sessionID) prevent.propagate(sessionID, root, tables);
   }
 
   // Per patch call (session + call id): each file's content digest before the call.
@@ -270,8 +264,7 @@ export async function setup(ctx: Context) {
       const { sessionID } = event;
       // The session's own shell or subagent wakes it when done, and this runs again.
       if (event.background.some((job) => job.sessionID === sessionID)) return;
-      const info: any = await ctx.session.get({ sessionID }).catch(() => undefined);
-      if (info?.parentID) return; // a subagent's session; its parent asks
+      if ((await rootSession(sessionID)) !== sessionID) return; // a subagent's session; its root asks
 
       const reminder = prevent.turnEndReminder(sessionID);
       if (!reminder) return;
@@ -324,10 +317,11 @@ export async function setup(ctx: Context) {
         if (event.type === "session.text.ended") {
           rememberMarkerLines(event.data.sessionID, event.data.text.match(MARKER_LINE) ?? []);
         } else if (event.type === "session.revert.committed") {
-          // See the marker cache comment above.
+          // A revert can remove the messages that held markers or an accepted
+          // assessment, so forget the remembered markers and every assessment state,
           forgetMarkerLines(event.data.sessionID);
           clearImpactChecks(event.data.sessionID);
-          // ... and the validation question, so the next one is asked rather than merged.
+          // and the validation question, so the next one is asked rather than merged.
           clearPendingValidation(event.data.sessionID);
         } else if (event.type === "session.created") {
           if (event.location && event.location.directory !== ctx.location.directory) continue;

@@ -17,6 +17,8 @@ import {
   hasMonitorGap,
   markMonitorGap,
   addEditedTable,
+  clearEditedTables,
+  clearImpactChecks,
   getEditedTables,
   getPendingValidationTables,
 } from "../../src/prevent/cache";
@@ -738,6 +740,84 @@ describe("v2 end-of-turn reminder (experimental.idle)", () => {
     expect(fake.synthetic).toHaveLength(1);
     expect(fake.synthetic[0].sessionID).toBe("ses_parent");
     expect(fake.synthetic[0].text).toContain("You've changed 1 dbt model(s): orders");
+  });
+
+  it("asks the parent session the monitor-coverage question for a gap a subagent found", async () => {
+    const fake = await setup({ parents: { ses_child: "ses_parent" } });
+    markImpactCheckVerified("ses_child", "orders");
+    markMonitorGap("ses_child", "orders");
+    const event = toolEvent("edit", { path: "models/orders.sql" }, { sessionID: "ses_child" });
+    await fake.before(event);
+    await fake.after({ ...event, status: "completed", result: {} });
+
+    await fake.idle({ sessionID: "ses_parent", background: [] });
+    expect(fake.synthetic).toHaveLength(1);
+    expect(fake.synthetic[0].sessionID).toBe("ses_parent");
+    expect(fake.synthetic[0].text).toContain("Monitor coverage");
+  });
+
+  it("lets the parent session edit a model its subagent already assessed", async () => {
+    const fake = await setup({ parents: { ses_child: "ses_parent" }, messages: { ses_parent: [] } });
+    markImpactCheckVerified("ses_child", "orders");
+    const childEdit = toolEvent("edit", { path: "models/orders.sql" }, { sessionID: "ses_child" });
+    await fake.before(childEdit);
+    await fake.after({ ...childEdit, status: "completed", result: {} });
+
+    // The parent has written no marker of its own.
+    await fake.before(toolEvent("edit", { path: "models/orders.sql" }, { sessionID: "ses_parent" }));
+    expect(getImpactCheckState("ses_parent", "orders")).toBe("verified");
+  });
+
+  it("asks the root session about models a nested subagent edited", async () => {
+    const fake = await setup({ parents: { ses_gc: "ses_c", ses_c: "ses_root" } });
+    markImpactCheckVerified("ses_gc", "orders");
+    const event = toolEvent("edit", { path: "models/orders.sql" }, { sessionID: "ses_gc" });
+    await fake.before(event);
+    await fake.after({ ...event, status: "completed", result: {} });
+
+    await fake.idle({ sessionID: "ses_gc", background: [] });
+    await fake.idle({ sessionID: "ses_c", background: [] });
+    expect(fake.synthetic).toHaveLength(0);
+
+    await fake.idle({ sessionID: "ses_root", background: [] });
+    expect(fake.synthetic).toHaveLength(1);
+    expect(fake.synthetic[0].sessionID).toBe("ses_root");
+    expect(fake.synthetic[0].text).toContain("You've changed 1 dbt model(s): orders");
+  });
+
+  it("doesn't downgrade a root that already verified the model", async () => {
+    const fake = await setup({ parents: { ses_child: "ses_parent" } });
+    markImpactCheckVerified("ses_parent", "orders");
+    markImpactCheckInjected("ses_child", "orders");
+    // The child's assessment is still pending; its edit is reported without the gate.
+    await fake.after({
+      ...toolEvent("edit", { path: "models/orders.sql" }, { sessionID: "ses_child" }),
+      status: "completed",
+      result: {},
+    });
+    expect(getImpactCheckState("ses_parent", "orders")).toBe("verified");
+  });
+
+  it("carries only the tables the subagent's latest call edited", async () => {
+    const fake = await setup({ parents: { ses_child: "ses_parent" } });
+    markImpactCheckVerified("ses_child", "orders");
+    markImpactCheckVerified("ses_child", "customers");
+    const first = toolEvent("edit", { path: "models/orders.sql" }, { sessionID: "ses_child" });
+    await fake.before(first);
+    await fake.after({ ...first, status: "completed", result: {} });
+    expect(getEditedTables("ses_parent")).toEqual(["orders"]);
+
+    // The parent's session is reverted: what it was told about is forgotten.
+    clearEditedTables("ses_parent");
+    clearImpactChecks("ses_parent");
+
+    const second = toolEvent("edit", { path: "models/customers.sql" }, { sessionID: "ses_child" });
+    await fake.before(second);
+    await fake.after({ ...second, status: "completed", result: {} });
+    await fake.idle({ sessionID: "ses_parent", background: [] });
+    expect(fake.synthetic).toHaveLength(1);
+    expect(fake.synthetic[0].text).toContain("customers");
+    expect(fake.synthetic[0].text).not.toContain("orders");
   });
 
   it("waits while the session's own background work runs", async () => {
