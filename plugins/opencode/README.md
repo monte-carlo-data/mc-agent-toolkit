@@ -102,7 +102,7 @@ opencode mcp auth monte-carlo-mcp
 
 ### Updating
 
-Re-run the install script to update all components. It will overwrite existing files and re-install dependencies.
+Re-run the install script to update all components. It overwrites the plugin, skill and command files, removes the plugin folder's old `bun.lock` and reinstalls the production dependencies. It leaves an existing `opencode.json` alone and only warns if the plugin entry is missing or lacks the leading `./`.
 
 ```bash
 ./plugins/opencode/install.sh /path/to/your/dbt-project
@@ -132,7 +132,7 @@ One module serves both OpenCode versions: its default export carries `server` fo
 | Turn-end prompt | `session.idle` event                                     | `ctx.session.hook("experimental.idle")`                 | Reminds about validation queries and monitor coverage   |
 | MCP headers     | `config` hook                                            | `ctx.mcp.transform`                                     | Adds the toolkit telemetry headers                      |
 
-The turn-end reminder behaves differently on the two versions. On OpenCode 1.x it is added to the session without a reply, and the agent sees it on your next message. On OpenCode 2.x it is added just before the session goes idle, so the agent takes one more step and asks you the question, as in Claude Code. OpenCode 2.x's idle hook is marked experimental. The reminder isn't sent to a subagent's session, and it waits while the session's own shell or subagent is still running.
+The turn-end reminder behaves differently on the two versions. On OpenCode 1.x it is added to the session without a reply, and the agent sees it on your next message. On OpenCode 2.x it is added just before the session goes idle, so the agent takes one more step and asks you the question, as in Claude Code. OpenCode 2.x's idle hook is marked experimental. A subagent's session gets no reminder of its own: models a subagent changes are asked about in the session that started it. The reminder waits while the session's own shell or subagent is still running.
 
 On OpenCode 2.x the completion marker counts only in the agent's own reply text, not in your messages. Markers are also kept from the event stream in Prevent's session cache, so one written before the session was compacted still counts, also after OpenCode restarts. Like the rest of Prevent's session state, kept markers are removed after six hours without a new one. Reverting the conversation forgets the kept markers, every accepted assessment in the session and the validation question already asked, so the gate reads the conversation again (an assessment whose marker the revert removed is asked for again) and the next turn's question is asked.
 
@@ -166,9 +166,12 @@ See [skills/prevent/references/TROUBLESHOOTING.md](../../../skills/prevent/refer
 
 ### Plugin not loading
 
-1. Ensure `bun install` was run in the plugin directory
+1. Ensure `bun install --production` was run in the plugin directory
 2. Check OpenCode logs: `.opencode/logs/`
 3. Verify the plugin directory contains `src/index.ts` with a default export
+4. On OpenCode 2.x, the `plugin` entry in `opencode.json` needs the `./` prefix (`"./.opencode/plugins/mc-agent-toolkit"`). Without it OpenCode reads the entry as an npm package name and fails to load it.
+5. On OpenCode 2.x, run `opencode plugin list`. It shows plugins that failed to load.
+6. A "Duplicate plugin ID" error on OpenCode 2.x means the plugin is both found in `.opencode/plugins/` and listed under a different path. Keep one copy, and write the entry as above.
 
 ### MCP tools not appearing
 
@@ -180,7 +183,7 @@ See [skills/prevent/references/TROUBLESHOOTING.md](../../../skills/prevent/refer
 
 The toolkit sends an anonymous install beacon — a `Toolkit Installed` event so we can count installations and version adoption. It includes an opaque per-install UUID, a per-session UUID, the toolkit version, and the editor it runs in (`opencode`). No prompts, arguments, skill names, or code are ever sent. It fires once per machine per toolkit version — the first time you start OpenCode after installing, and again after each version change (deduped by a local marker) — and is fail-open and non-blocking, never delaying or interrupting your session.
 
-**Authenticated MCP traffic (v1.13.3+).** The same anonymous `install_id` and the toolkit version also ride as HTTP headers (`x-mcd-toolkit-install-id`, `x-mcd-toolkit-version`) on **authenticated** requests to the Monte Carlo MCP server (injected at config-load by the plugin's `config` hook). This lets the otherwise-anonymous install record be correlated with your account's MCP tool usage server-side — still no prompts, arguments, or code. The opt-out below disables these headers too.
+**Authenticated MCP traffic (v1.13.3+).** The same anonymous `install_id` and the toolkit version also ride as HTTP headers (`x-mcd-toolkit-install-id`, `x-mcd-toolkit-version`) on **authenticated** requests to the Monte Carlo MCP server (injected by the plugin: its `config` hook on OpenCode 1.x, `ctx.mcp.transform` on OpenCode 2.x). This lets the otherwise-anonymous install record be correlated with your account's MCP tool usage server-side — still no prompts, arguments, or code. The opt-out below disables these headers too.
 
 To opt out, set `MC_AGENT_TOOLKIT_TELEMETRY_DISABLED=1` in your shell environment before starting OpenCode. The toolkit will not phone home.
 
@@ -199,6 +202,8 @@ bun install
 bun run typecheck   # fetches TypeScript 5.6.3 with bunx, so user installs don't download it
 bun test
 ```
+
+`tests/install.test.ts` runs real `bun install`s against npm, so it is skipped unless `MC_NETWORK_TESTS=1` is set. CI sets it.
 
 ## Changelog
 

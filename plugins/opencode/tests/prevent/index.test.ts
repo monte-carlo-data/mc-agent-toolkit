@@ -19,7 +19,8 @@ import {
   moveToPendingValidation,
   markMonitorGap,
 } from "../../src/prevent/cache";
-import { McPrevent, MAX_CALL_RECORDS } from "../../src/prevent/index";
+import { McPrevent } from "../../src/prevent/index";
+import { MAX_CALL_RECORDS } from "../../src/prevent/core";
 
 let tmpDir: string;
 

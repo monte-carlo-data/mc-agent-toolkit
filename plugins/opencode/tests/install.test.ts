@@ -14,7 +14,8 @@ let project: string;
 afterEach(() => rmSync(project, { recursive: true, force: true }));
 
 describe("install.sh", () => {
-  it("upgrades a plugin folder whose lockfile an earlier release wrote", () => {
+  // Runs two real `bun install`s against npm, so it needs network access.
+  it.skipIf(!process.env.MC_NETWORK_TESTS)("upgrades a plugin folder whose lockfile an earlier release wrote", () => {
     project = mkdtempSync(join(tmpdir(), "install-test-"));
     const dest = join(project, ".opencode", "plugins", "mc-agent-toolkit");
     mkdirSync(dest, { recursive: true });

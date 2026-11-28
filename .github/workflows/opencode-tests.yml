@@ -35,6 +35,8 @@ jobs:
 
       - name: Tests
         run: bun test
+        env:
+          MC_NETWORK_TESTS: '1'
 
       # OpenCode v2 can run plugins under Node, which loads the TypeScript sources
       # natively (explicit .ts imports, no Bun-only APIs).

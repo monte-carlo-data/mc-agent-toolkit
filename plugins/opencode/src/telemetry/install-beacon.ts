@@ -98,7 +98,8 @@ async function postInstallBeacon(installId: string, sessionId: string): Promise<
  * Read-or-create the stable per-machine install_id and return it. Generates a
  * v4 UUID (mode 0600) on first call; later calls read the existing file. Returns
  * "" on any failure (callers treat empty as "skip"). Used by both the install
- * beacon and the MCP `config` hook so they share one install_id.
+ * beacon and the MCP header injection (the `config` hook on 1.x, the MCP transform
+ * on 2.x) so they share one install_id.
  */
 export function ensureInstallId(): string {
   try {
@@ -132,13 +133,13 @@ export function ensureInstallId(): string {
  * transform on OpenCode 2.x (../prevent/v2.ts).
  *
  * Returns ``x-mcd-toolkit-install-id`` (stable, the join key) and
- * ``x-mcd-toolkit-version``. session_id is intentionally NOT carried: the config
- * hook runs once at process startup, whereas the rotating session id is a
- * per-session-created (per-conversation) concept written by the beacon — the two
- * granularities don't align, so binding it here would be misleading.
+ * ``x-mcd-toolkit-version``. session_id is intentionally NOT carried: headers are
+ * set when the MCP server config is built, not per conversation, whereas the
+ * rotating session id is a per-session-created concept written by the beacon — the
+ * two granularities don't align, so binding it here would be misleading.
  *
- * Fail-open by contract: returns {} on opt-out or ANY error. A `config` hook that
- * threw would break opencode startup — telemetry must never do that.
+ * Fail-open by contract: returns {} on opt-out or ANY error. A hook that threw
+ * during config load or MCP setup would break opencode startup — telemetry must never do that.
  */
 export function buildToolkitHeaders(): Record<string, string> {
   if (process.env.MC_AGENT_TOOLKIT_TELEMETRY_DISABLED === "1") return {};

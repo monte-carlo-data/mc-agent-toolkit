@@ -9,7 +9,6 @@ import { McPrevent } from "./v1.ts";
 import { setup } from "./v2.ts";
 
 export { McPrevent } from "./v1.ts";
-export { MAX_CALL_RECORDS } from "./core.ts";
 
 export default {
   id: "mc-prevent",

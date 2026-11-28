@@ -21,7 +21,7 @@ import {
   getPendingValidationTables,
 } from "../../src/prevent/cache";
 import plugin from "../../src/index";
-import { resolveToolPath } from "../../src/prevent/v2";
+import { onAnotherMachine, resolveToolPath } from "../../src/prevent/v2";
 
 const MODEL = "SELECT * FROM {{ ref('raw') }}";
 let tmpDir: string;
@@ -350,6 +350,21 @@ describe("v2 tool path resolution", () => {
   }
 });
 
+describe("files on another machine", () => {
+  const cases: Array<[string, string, boolean]> = [
+    ["win32", "C:\\repo\\x.sql", false],
+    ["win32", "C:/repo/x.sql", false],
+    ["win32", "gpu:/x.sql", true],
+    ["linux", "c:/x.sql", true],
+    ["linux", "/abs/x.sql", false],
+  ];
+  for (const [platform, path, expected] of cases) {
+    it(`reads ${path} on ${platform} as ${expected ? "another machine's" : "a local"} file`, () => {
+      expect(onAnotherMachine(path, platform)).toBe(expected);
+    });
+  }
+});
+
 describe("v2 edit tracking", () => {
   it("leaves a file on another machine alone", async () => {
     const fake = await setup();
@@ -398,6 +413,27 @@ describe("v2 edit tracking", () => {
       error: { message: "Failed to write models/customers.sql: EACCES. Completed before failure: models/orders.sql" },
     });
     expect(getEditedTables("ses_1")).toEqual(["orders"]);
+  });
+
+  it("tracks a `patch` that failed in the read-back after writing its files", async () => {
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "customers");
+    const event = toolEvent("patch", {
+      patchText: patch(
+        "*** Update File: models/customers.sql",
+        "@@",
+        "-SELECT * FROM {{ ref('raw') }}",
+        "+SELECT 1 FROM {{ ref('raw') }}"
+      ),
+    });
+    await fake.before(event);
+    writeFileSync(join(projectDir, "models/customers.sql"), "SELECT 1 FROM {{ ref('raw') }}");
+    await fake.after({
+      ...event,
+      status: "error",
+      error: { message: `Failed to read ${join(projectDir, "models/customers.sql")}: EIO` },
+    });
+    expect(getEditedTables("ses_1")).toEqual(["customers"]);
   });
 
   it("doesn't credit a `patch` that failed before writing with the engineer's own change", async () => {
@@ -488,13 +524,15 @@ describe("v2 commit checkpoint", () => {
 
   it("reads staged names from the repository root, not the subdirectory it runs in", async () => {
     initRepo();
-    writeFileSync(join(projectDir, "models/plain.sql"), "select 1");
-    git(projectDir, "add", "models/plain.sql");
+    mkdirSync(join(projectDir, "analyses"));
     const fake = await setup();
-    // Resolved from `models/`, the name would point at a missing models/models/plain.sql,
-    // which counts as a model; from the root it is the plain file it is.
-    markImpactCheckVerified("ses_1", "plain");
-    await fake.before(toolEvent("shell", { command: "git commit -m x", workdir: "models" }));
+    markImpactCheckVerified("ses_1", "orders");
+    // Joined to the root the staged name is models/orders.sql, a model. Joined to the
+    // `analyses` folder it runs in, it would be analyses/models/orders.sql, which dbt
+    // doesn't treat as a model, and the question wouldn't be asked.
+    await expect(
+      fake.before(toolEvent("shell", { command: "git commit -m x", workdir: "analyses" }))
+    ).rejects.toThrow("Committing changes to orders");
   });
 
   it("asks once per staged change, and again when the change differs", async () => {
@@ -684,6 +722,24 @@ describe("v2 end-of-turn reminder (experimental.idle)", () => {
     expect(fake.synthetic).toHaveLength(0);
   });
 
+  it("asks the parent session about models a subagent edited", async () => {
+    const fake = await setup({ parents: { ses_child: "ses_parent" } });
+    markImpactCheckVerified("ses_child", "orders");
+    const event = toolEvent("edit", { path: "models/orders.sql" }, { sessionID: "ses_child" });
+    await fake.before(event);
+    await fake.after({ ...event, status: "completed", result: {} });
+    expect(getEditedTables("ses_child")).toEqual(["orders"]);
+
+    // The child itself doesn't ask.
+    await fake.idle({ sessionID: "ses_child", background: [] });
+    expect(fake.synthetic).toHaveLength(0);
+
+    await fake.idle({ sessionID: "ses_parent", background: [] });
+    expect(fake.synthetic).toHaveLength(1);
+    expect(fake.synthetic[0].sessionID).toBe("ses_parent");
+    expect(fake.synthetic[0].text).toContain("You've changed 1 dbt model(s): orders");
+  });
+
   it("waits while the session's own background work runs", async () => {
     const fake = await setup();
     editedAndAssessed();
@@ -692,6 +748,16 @@ describe("v2 end-of-turn reminder (experimental.idle)", () => {
       background: [{ kind: "shell", sessionID: "ses_1", shellID: "sh_1", command: "dbt run" }],
     });
     expect(fake.synthetic).toHaveLength(0);
+  });
+
+  it("isn't delayed by another session's background work", async () => {
+    const fake = await setup();
+    editedAndAssessed();
+    await fake.idle({
+      sessionID: "ses_1",
+      background: [{ kind: "shell", sessionID: "ses_2", shellID: "sh_1", command: "dbt run" }],
+    });
+    expect(fake.synthetic).toHaveLength(1);
   });
 });
 

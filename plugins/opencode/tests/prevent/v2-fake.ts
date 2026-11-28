@@ -2,8 +2,6 @@
  * A stand-in for the OpenCode v2 plugin context (`Plugin.Context` from @opencode/plugin):
  * only the domains the toolkit uses. It records hook registrations and MCP transforms,
  * serves canned session messages, and lets a test push server events.
- *
- * Imports use explicit extensions so Node can load this file too (tests/node-smoke.ts).
  */
 
 type Hook = (event: any) => unknown;

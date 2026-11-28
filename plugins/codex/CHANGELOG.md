@@ -9,7 +9,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- OpenCode: the plugin now loads on OpenCode 2.x as well as 1.x, from the same files, so Prevent's edit gate, edit tracking, commit checkpoint, end-of-turn reminder and the toolkit MCP headers work on both. It is tested on OpenCode 1.19.6 and 2.4.1. On 2.x the gate covers the `edit`, `write` and `patch` tools, and the commit checkpoint covers `shell`. The end-of-turn reminder behaves differently on 2.x: the agent takes one more step and asks you about validation, as in Claude Code, where 1.x adds the question without a reply. On 2.x a completion marker counts only in the agent's own reply, and one written before the session was compacted still counts, unless you revert the conversation. Nothing is gated in a session on a remote OpenCode workspace.
+- OpenCode: the plugin now loads on OpenCode 2.x as well as 1.x, from the same files, so Prevent's edit gate, edit tracking, commit checkpoint, end-of-turn reminder and the toolkit MCP headers work on both. It is tested on OpenCode 1.19.6 and 2.4.1. On 2.x the gate covers the `edit`, `write` and `patch` tools, and the commit checkpoint covers `shell`. The end-of-turn reminder behaves differently on 2.x: the agent takes one more step and asks you about validation, as in Claude Code, where 1.x adds the question without a reply. On 2.x a completion marker counts only in the agent's own reply, and one written before the session was compacted still counts, unless you revert the conversation. Nothing is gated in a session on a remote OpenCode workspace. The end-of-turn reminder for models a subagent changes goes to the session that started it.
 
 ### Changed
 
@@ -19,7 +19,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - OpenCode: the plugin's tests no longer write to your real OpenCode config or send the install beacon to Monte Carlo. A hook test that created a session ran the real beacon.
-- OpenCode: the commit checkpoint asks once for each staged change. Before, it blocked every retry of the same commit with the same question while the assessment stood, so the agent couldn't commit after you answered. Changing a staged model's content asks again. The checkpoint now reads each model's staged content rather than the working copy, and it asks only for a command that runs `git commit` (also after `cd` or with `git -C`), not for one that only mentions it, such as an `echo`, or for a dry run.
+- OpenCode: the commit checkpoint asks once for each staged change. Before, it blocked every retry of the same commit with the same question while the assessment stood, so the agent couldn't commit after you answered. Changing a staged model's content asks again. The checkpoint now reads each model's staged content rather than the working copy, and it asks only for a command that runs `git commit` (also after `cd`, including `cd ~/…`, or with `git -C`), not for one that only mentions it, such as an `echo`, or for a dry run. A `cd` to a folder it can't resolve, such as one named by a shell variable, leaves the checkpoint in the folder before it. Git runs there with the repository's `core.fsmonitor` command turned off, since the checkpoint runs before you approve the command.
 - OpenCode: a model path that is a named pipe no longer hangs OpenCode; Prevent reads only regular files.
 
 ## [1.33.4] - 2026-11-27

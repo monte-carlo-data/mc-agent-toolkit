@@ -77,9 +77,9 @@ const END_OF_FILE = "*** End of File";
  * by trimmed line, except inside an Update hunk, where a line starting with a space is
  * context and only a header at the start of the line ends the hunk. `*** End of File`
  * lines may sit between an Update header and its Move, and the Move line keeps its
- * leading whitespace significant. Where 2.x would
- * reject the patch the result may name more files than it would touch, which only
- * gates a call that is going to fail anyway.
+ * leading whitespace significant. Where 2.x would reject the patch the result may
+ * name more files than it would touch, which only gates a call that is going to fail
+ * anyway.
  */
 export function parsePatchOpsV2(patchText: unknown): PatchOp[] {
   if (typeof patchText !== "string") return [];

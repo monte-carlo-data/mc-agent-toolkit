@@ -4,8 +4,7 @@
  * The same behavior as the v1 entry (./v1.ts), on v2's API:
  * - pre-edit gate and commit checkpoint: `ctx.tool.hook("execute.before")`; a thrown
  *   error rejects the call and reaches the model as its result
- * - edit tracking: `ctx.tool.hook("execute.after")`: completed calls, and the files a
- *   `patch` changed before it failed partway
+ * - edit tracking: `ctx.tool.hook("execute.after")`: completed calls and failed patches
  * - end-of-turn reminder: `ctx.session.hook("experimental.idle")` admits the question
  *   as a synthetic message, so the model takes one more step and asks it (like Claude
  *   Code's Stop hook; v1 adds it without a reply)
@@ -25,14 +24,18 @@ import { readFileSync, statSync } from "node:fs";
 import { extname, posix, win32 } from "node:path";
 import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/install-beacon.ts";
 import { parsePatchOpsV2 } from "./apply-patch.ts";
-import { createPrevent, findMarkers, MAX_CALL_RECORDS } from "./core.ts";
+import { createPrevent, findMarkers, callKey, remember } from "./core.ts";
 import {
+  addEditedTable,
   clearImpactChecks,
   clearPendingReminder,
   clearPendingValidation,
   forgetMarkerLines,
+  getEditedTables,
+  getImpactCheckState,
   getPendingReminder,
   getRememberedMarkerLines,
+  markImpactCheckInjected,
   rememberMarkerLines,
   setPendingReminder,
 } from "./cache.ts";
@@ -103,13 +106,14 @@ function fingerprint(path: string): string | null {
   }
 }
 
-// How OpenCode's `patch` reports a failure while writing files; any other failure
-// (verification, a declined permission) happens before it writes anything.
-const PATCH_WRITE_FAILURE = /^(Failed to (delete|write|rename) |Wrote )/;
+// How OpenCode's `patch` reports a failure once it has started writing files: the
+// writes themselves, and the read-back and format pass that follows them. Verification
+// and a declined permission fail before anything is written.
+const PATCH_WRITE_FAILURE = /^(Failed to (delete|write|rename|read|sync) |Wrote )/;
 
 // `name:/path` addresses a file on another machine (OpenCode's machines feature); on
 // Windows a single letter is a drive.
-function onAnotherMachine(path: string, platform: string = process.platform): boolean {
+export function onAnotherMachine(path: string, platform: string = process.platform): boolean {
   const match = /^([^/\\:]+):[/\\]/.exec(path);
   return match !== null && !(platform === "win32" && match[1].length === 1);
 }
@@ -165,6 +169,46 @@ export async function setup(ctx: Context) {
     return ctx.location.directory;
   }
 
+  const MAX_ROOTS = 256;
+  const roots = new Map<string, string>();
+
+  /** The top of `sessionID`'s subagent chain; the session itself when it can't be read. */
+  async function rootSession(sessionID: string): Promise<string> {
+    const known = roots.get(sessionID);
+    if (known) return known;
+    let current = sessionID;
+    try {
+      for (let depth = 0; depth < 16; depth++) {
+        const info: any = await ctx.session.get({ sessionID: current });
+        const parent = info?.parentID;
+        if (typeof parent !== "string" || !parent || parent === current) break;
+        current = parent;
+      }
+    } catch {
+      return sessionID;
+    }
+    remember(roots, sessionID, current, MAX_ROOTS);
+    return current;
+  }
+
+  /**
+   * Records the call's edits for the session, and for a subagent also under its root
+   * session: the subagent's idle is skipped, so only the root can ask about its models.
+   * The root's gate is unchanged: an assessed table counts as asked for there, not
+   * as verified.
+   */
+  async function trackEdit(sessionID: string, callID: string, filePaths: string[]): Promise<void> {
+    prevent.trackEdit(sessionID, callID, filePaths);
+    const root = await rootSession(sessionID);
+    if (root === sessionID) return;
+    for (const table of getEditedTables(sessionID)) {
+      addEditedTable(root, table);
+      if (getImpactCheckState(sessionID, table) !== null && getImpactCheckState(root, table) === null) {
+        markImpactCheckInjected(root, table);
+      }
+    }
+  }
+
   // Per patch call (session + call id): each file's content digest before the call.
   const patchSnapshots = new Map<string, Map<string, string | null>>();
 
@@ -186,15 +230,10 @@ export async function setup(ctx: Context) {
       return; // Never block the engineer on unexpected input
     }
     if (!EDIT_TOOLS.has(tool)) return prevent.checkCommit(sessionID, command, cwd);
-    const key = `${sessionID}\0${id}`;
+    const key = callKey(sessionID, id);
     if (tool === "patch") {
-      // What each file held before the call, so a patch that fails partway is tracked
-      // for the files it changed and no others.
-      patchSnapshots.set(key, new Map(filePaths.map((p) => [p, fingerprint(p)])));
-      for (const k of patchSnapshots.keys()) {
-        if (patchSnapshots.size <= MAX_CALL_RECORDS) break;
-        patchSnapshots.delete(k);
-      }
+      // For telling which files a failed patch changed (see execute.after).
+      remember(patchSnapshots, key, new Map(filePaths.map((p) => [p, fingerprint(p)])));
     }
     try {
       await prevent.gateEdit(sessionID, id, filePaths);
@@ -207,17 +246,17 @@ export async function setup(ctx: Context) {
   await ctx.tool.hook("execute.after", async (event) => {
     try {
       if (remote || !EDIT_TOOLS.has(event.tool)) return;
-      const key = `${event.sessionID}\0${event.id}`;
+      const key = callKey(event.sessionID, event.id);
       const before = patchSnapshots.get(key);
       patchSnapshots.delete(key);
       if (event.status === "completed") {
         const base = await sessionDirectory(event.sessionID);
-        prevent.trackEdit(event.sessionID, event.id, editedPaths(event.tool, event.input, base));
+        await trackEdit(event.sessionID, event.id, editedPaths(event.tool, event.input, base));
       } else if (before && PATCH_WRITE_FAILURE.test(String((event as any).error?.message ?? ""))) {
-        // OpenCode applies a patch's files in order, so one that fails while writing
-        // has changed the files before the failure: track those.
+        // A failed patch may have written some files before failing, so compare digests:
+        // only the files whose content changed are tracked.
         const changed = [...before].filter(([path, digest]) => fingerprint(path) !== digest).map(([path]) => path);
-        prevent.trackEdit(event.sessionID, event.id, changed);
+        await trackEdit(event.sessionID, event.id, changed);
       } else {
         prevent.dropCall(event.sessionID, event.id);
       }
@@ -236,9 +275,9 @@ export async function setup(ctx: Context) {
 
       const reminder = prevent.turnEndReminder(sessionID);
       if (!reminder) return;
-      // The message id is chosen once and kept in the session cache until OpenCode
-      // admits the message. OpenCode admits an id only once, so a retry after a call
-      // that failed once the message was in (or after a reload) doesn't ask twice.
+      // The id is kept in the session cache until the question is recorded as asked.
+      // OpenCode admits an id only once, so a retry after a call that failed once the
+      // message was in (or after a reload) doesn't ask twice.
       let pending = getPendingReminder(sessionID);
       if (pending?.text !== reminder.text) {
         pending = { id: messageID(), text: reminder.text };
@@ -251,9 +290,7 @@ export async function setup(ctx: Context) {
         description: REMINDER_DESCRIPTION,
         metadata: { source: REMINDER_SOURCE },
       });
-      // Only once it is admitted, so a failed admission is retried at the next idle. The
-      // id is dropped only once the question is recorded as asked, so a retry after a
-      // failed record reuses it.
+      // Only once it is admitted, so a failed admission is retried at the next idle.
       prevent.markReminded(sessionID, reminder);
       clearPendingReminder(sessionID);
     } catch {
@@ -287,7 +324,7 @@ export async function setup(ctx: Context) {
         if (event.type === "session.text.ended") {
           rememberMarkerLines(event.data.sessionID, event.data.text.match(MARKER_LINE) ?? []);
         } else if (event.type === "session.revert.committed") {
-          // The revert may have removed the messages an assessment was accepted from.
+          // See the marker cache comment above.
           forgetMarkerLines(event.data.sessionID);
           clearImpactChecks(event.data.sessionID);
           // ... and the validation question, so the next one is asked rather than merged.
