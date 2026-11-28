@@ -258,17 +258,18 @@ function counts(filePath: string, keys: string[]): boolean {
  * macros are inlined into models at compile time and can have equal or
  * greater blast radius than a single model change.
  */
-export function isDbtModel(filePath: string): boolean {
+export function isDbtModel(filePath: string, content?: string): boolean {
   if (extname(filePath).toLowerCase() !== ".sql") return false;
 
   if (!counts(filePath, GATED_KEYS)) return false;
 
   // New file being created — treat as dbt SQL
-  if (!existsSync(filePath)) return true;
+  if (content === undefined && !existsSync(filePath)) return true;
 
-  // Existing .sql files must contain dbt patterns in first N lines
+  // Existing .sql files must contain dbt patterns in first N lines. `content`, when
+  // given, stands in for the file's (a staged blob, which may differ from the file).
   try {
-    const content = readFileSync(filePath, "utf-8");
+    content ??= readFileSync(filePath, "utf-8");
     const lines = content.split("\n").slice(0, MAX_SCAN_LINES);
     for (const line of lines) {
       for (const pattern of REF_PATTERNS) {

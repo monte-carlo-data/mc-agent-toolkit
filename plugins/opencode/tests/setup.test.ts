@@ -16,6 +16,13 @@ describe("test isolation", () => {
     expect(idsDir()).not.toBe(join(homedir(), ".config", "opencode", "mc-agent-toolkit"));
   });
 
+  it("keeps Prevent's cache in the private temp dir on every platform", () => {
+    // os.tmpdir() reads TMPDIR on POSIX and TEMP or TMP on Windows; the tests' cache
+    // cleanup deletes every mc_prevent_* file there.
+    expect(process.env.TEMP).toBe(process.env.TMPDIR);
+    expect(process.env.TMP).toBe(process.env.TMPDIR);
+  });
+
   it("sends beacons to a local address, never production", () => {
     const url = new URL(process.env.MCD_TOOLKIT_BEACON_URL ?? "https://mcp.getmontecarlo.com");
     expect(url.hostname).toBe("127.0.0.1");

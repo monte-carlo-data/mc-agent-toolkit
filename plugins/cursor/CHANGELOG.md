@@ -19,7 +19,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - OpenCode: the plugin's tests no longer write to your real OpenCode config or send the install beacon to Monte Carlo. A hook test that created a session ran the real beacon.
-- OpenCode: the commit checkpoint asks once for each staged change. Before, it blocked every retry of the same commit with the same question while the assessment stood, so the agent couldn't commit after you answered. Changing a staged model's content asks again.
+- OpenCode: the commit checkpoint asks once for each staged change. Before, it blocked every retry of the same commit with the same question while the assessment stood, so the agent couldn't commit after you answered. Changing a staged model's content asks again. The checkpoint now reads each model's staged content rather than the working copy, and it asks only for a command that runs `git commit` (also after `cd` or with `git -C`), not for one that only mentions it, such as an `echo`.
 
 ## [1.33.4] - 2026-11-27
 

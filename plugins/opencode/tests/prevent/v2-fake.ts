@@ -56,14 +56,12 @@ export function createFakeContext(options: FakeOptions) {
           failures--;
           throw new Error("admission failed");
         }
-        // Admitted: OpenCode stores it in the session, where context() returns it.
+        // OpenCode's inbox admits a message id once: a second call with the same id
+        // returns the first admission (SessionInbox.reconcile). Without an id it makes
+        // a new one. The message row appears in context() only on delivery, later.
+        if (input.id !== undefined && synthetic.some((m) => m.id === input.id)) return {};
+        if (input.id !== undefined && !/^msg_/.test(input.id)) throw new Error("invalid message id");
         synthetic.push(input);
-        const messages = (options.messages ??= {});
-        (messages[input.sessionID] ??= []).push({
-          type: "synthetic",
-          text: input.text,
-          ...(input.metadata ? { metadata: input.metadata } : {}),
-        });
         if (options.syntheticFailsAfterAdmit) throw new Error("interrupted after admission");
         return {};
       },

@@ -21,6 +21,7 @@ import {
   getPendingValidationTables,
 } from "../../src/prevent/cache";
 import plugin from "../../src/index";
+import { resolveToolPath } from "../../src/prevent/v2";
 
 const MODEL = "SELECT * FROM {{ ref('raw') }}";
 let tmpDir: string;
@@ -139,7 +140,7 @@ describe("v2 pre-edit gate", () => {
 
   it("doesn't read a header in an update hunk's context line as a header", async () => {
     const fake = await setup();
-    writeFileSync(join(projectDir, "doc.txt"), "a\n *** Delete File: models/orders.sql\n");
+    writeFileSync(join(projectDir, "doc.txt"), "*** Delete File: models/orders.sql\na\n");
     await fake.before(
       toolEvent("patch", {
         patchText: patch("*** Update File: doc.txt", "@@", " *** Delete File: models/orders.sql", "-a", "+b"),
@@ -281,6 +282,21 @@ describe("v2 pre-edit gate", () => {
     expect(getImpactCheckState("ses_1", "orders")).toBe("verified");
   });
 
+  it("asks again after a revert, even once the marker was accepted", async () => {
+    const fake = await setup({ messages: { ses_1: [] } });
+    markImpactCheckInjected("ses_1", "orders");
+    await fake.emit({
+      type: "session.text.ended",
+      location: { directory: projectDir },
+      data: { sessionID: "ses_1", assistantMessageID: "msg_9", ordinal: 0, text: "MC_IMPACT_CHECK_COMPLETE: orders\nMC_MONITOR_GAP: orders" },
+    });
+    await fake.before(toolEvent("edit", { path: "models/orders.sql" }));
+    expect(getImpactCheckState("ses_1", "orders")).toBe("verified");
+    await fake.emit({ type: "session.revert.committed", location: { directory: projectDir }, data: { sessionID: "ses_1" } });
+    await expect(fake.before(toolEvent("edit", { path: "models/orders.sql" }))).rejects.toThrow("run the change impact assessment");
+    expect(hasMonitorGap("ses_1", "orders")).toBe(false);
+  });
+
   it("forgets a remembered marker when the conversation is reverted", async () => {
     const fake = await setup({ messages: { ses_1: [] } });
     markImpactCheckInjected("ses_1", "orders");
@@ -290,7 +306,7 @@ describe("v2 pre-edit gate", () => {
       data: { sessionID: "ses_1", assistantMessageID: "msg_9", ordinal: 0, text: "MC_IMPACT_CHECK_COMPLETE: orders" },
     });
     await fake.emit({ type: "session.revert.committed", location: { directory: projectDir }, data: { sessionID: "ses_1" } });
-    await expect(fake.before(toolEvent("edit", { path: "models/orders.sql" }))).rejects.toThrow("not completed yet");
+    await expect(fake.before(toolEvent("edit", { path: "models/orders.sql" }))).rejects.toThrow("run the change impact assessment");
   });
 
   it("passes non-model files and new models", async () => {
@@ -298,6 +314,26 @@ describe("v2 pre-edit gate", () => {
     await fake.before(toolEvent("edit", { path: "README.md" }));
     await fake.before(toolEvent("write", { path: "models/new_model.sql", content: MODEL }));
   });
+});
+
+describe("v2 tool path resolution", () => {
+  const cases: Array<[string, string, string, string]> = [
+    ["win32", "C:\\repo", "/mnt/d/dbt/models/orders.sql", "D:\\dbt\\models\\orders.sql"],
+    ["win32", "C:\\repo", "/d/dbt/models/orders.sql", "D:\\dbt\\models\\orders.sql"],
+    ["win32", "C:\\repo", "/cygdrive/d/dbt/orders.sql", "D:\\dbt\\orders.sql"],
+    ["win32", "C:\\repo", "/d:/dbt/orders.sql", "D:\\dbt\\orders.sql"],
+    ["win32", "C:\\repo", "~\\dbt\\orders.sql", "C:\\Users\\me\\dbt\\orders.sql"],
+    ["win32", "C:\\repo", "models\\orders.sql", "C:\\repo\\models\\orders.sql"],
+    ["linux", "/repo", "/mnt/d/dbt/orders.sql", "/mnt/d/dbt/orders.sql"],
+    ["linux", "/repo", "~/dbt/orders.sql", "/home/me/dbt/orders.sql"],
+    ["linux", "/repo", "/repo/absent/../models/orders.sql", "/repo/models/orders.sql"],
+  ];
+  for (const [platform, base, input, expected] of cases) {
+    it(`resolves ${input} from ${base} on ${platform}`, () => {
+      const home = platform === "win32" ? "C:\\Users\\me" : "/home/me";
+      expect(resolveToolPath(input, base, platform, home)).toBe(expected);
+    });
+  }
 });
 
 describe("v2 edit tracking", () => {
@@ -319,20 +355,38 @@ describe("v2 edit tracking", () => {
     expect(getEditedTables("ses_1")).toEqual([]);
   });
 
-  it("tracks the models a `patch` changed before it failed partway", async () => {
+  it("tracks only the models a `patch` changed before it failed partway", async () => {
     const fake = await setup();
     markImpactCheckVerified("ses_1", "orders");
+    markImpactCheckVerified("ses_1", "customers");
     const event = toolEvent("patch", {
-      patchText: patch("*** Delete File: models/orders.sql", "*** Add File: readonly/x.txt", "+x"),
+      patchText: patch(
+        "*** Delete File: models/orders.sql",
+        "*** Update File: models/customers.sql",
+        "@@",
+        "-SELECT * FROM {{ ref('raw') }}",
+        "+SELECT 1 FROM {{ ref('raw') }}"
+      ),
     });
     await fake.before(event);
     rmSync(join(projectDir, "models/orders.sql"));
     await fake.after({
       ...event,
       status: "error",
-      error: { message: "write readonly/x.txt: EACCES. Completed before failure: models/orders.sql" },
+      error: { message: "Failed to write models/customers.sql: EACCES. Completed before failure: models/orders.sql" },
     });
     expect(getEditedTables("ses_1")).toEqual(["orders"]);
+  });
+
+  it("tracks nothing from a `patch` that failed before writing", async () => {
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    const event = toolEvent("patch", {
+      patchText: patch("*** Update File: models/orders.sql", "@@", "-not in the file", "+b"),
+    });
+    await fake.before(event);
+    await fake.after({ ...event, status: "error", error: { message: "patch verification failed" } });
+    expect(getEditedTables("ses_1")).toEqual([]);
   });
 
   it("tracks a model a `patch` deleted", async () => {
@@ -393,6 +447,51 @@ describe("v2 commit checkpoint", () => {
     await fake.before(toolEvent("shell", { command: "git commit -m x" }));
     writeFileSync(join(projectDir, "models/orders.sql"), MODEL + "\n-- changed\n");
     git(projectDir, "add", "models/orders.sql");
+    await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes");
+  });
+
+  it("reads the staged content, not the working copy", async () => {
+    initRepo();
+    writeFileSync(join(projectDir, "models/orders.sql"), "select 1");
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes to orders");
+  });
+
+  it("asks before committing a staged deletion of a model", async () => {
+    initRepo();
+    git(projectDir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+    git(projectDir, "rm", "-q", "models/orders.sql");
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes to orders");
+  });
+
+  it("doesn't treat text that mentions a commit as one", async () => {
+    initRepo();
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    await fake.before(toolEvent("shell", { command: "echo 'please run git commit'" }));
+    await fake.before(toolEvent("shell", { command: "git log --grep 'git commit'" }));
+    await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes");
+  });
+
+  it("recognizes a commit after other commands and git options", async () => {
+    initRepo();
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    await expect(
+      fake.before(toolEvent("shell", { command: `cd /tmp && GIT_EDITOR=true git -C ${projectDir} -c user.name=x commit -m x` }))
+    ).rejects.toThrow("Committing changes");
+  });
+
+  it("finds a repository whose folder name ends in a space", async () => {
+    const repo = join(tmpDir, "repo with trailing blank ");
+    ({ projectDir } = createDbtProject(repo, { models: { "orders.sql": MODEL } }));
+    git(repo, "init", "-q");
+    git(repo, "add", "project/models/orders.sql");
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
     await expect(fake.before(toolEvent("shell", { command: "git commit -m x" }))).rejects.toThrow("Committing changes");
   });
 
@@ -475,7 +574,18 @@ describe("v2 end-of-turn reminder (experimental.idle)", () => {
     await fake.idle({ sessionID: "ses_1", background: [] });
     await fake.idle({ sessionID: "ses_1", background: [] });
     expect(fake.synthetic).toHaveLength(1);
-    expect(getPendingValidationTables("ses_1")).toEqual(["orders"]);
+  });
+
+  it("retries with the same message id after the plugin loads again", async () => {
+    const fake = await setup({ syntheticFailsAfterAdmit: true });
+    editedAndAssessed();
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    // A second instance on the same host, as after a reload.
+    const cleanup = await plugin.setup(fake.ctx as any);
+    if (typeof cleanup === "function") cleanups.push(cleanup);
+    await fake.idle({ sessionID: "ses_1", background: [] });
+    expect(fake.synthetic).toHaveLength(1);
+    expect(fake.synthetic[0].id).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
   });
 
   it("skips a subagent's session", async () => {

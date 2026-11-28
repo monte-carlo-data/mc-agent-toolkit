@@ -39,6 +39,7 @@ const PENDING_PREFIX = "mc_prevent_pending_";
 const DBT_CONFIG_PREFIX = "mc_prevent_dbt_config_";
 const MARKERS_PREFIX = "mc_prevent_markers_";
 const COMMITCP_PREFIX = "mc_prevent_commitcp_";
+const REMINDER_PREFIX = "mc_prevent_reminder_";
 const CLEANUP_MARKER = "mc_prevent_last_cleanup";
 
 const ALL_PREFIXES = [
@@ -49,6 +50,7 @@ const ALL_PREFIXES = [
   DBT_CONFIG_PREFIX,
   MARKERS_PREFIX,
   COMMITCP_PREFIX,
+  REMINDER_PREFIX,
 ];
 const STALE_THRESHOLD_SECONDS = 6 * 3600; // 6 hours
 
@@ -128,6 +130,56 @@ export function forgetMarkerLines(sessionId: string): void {
     unlinkSync(markersPath(sessionId));
   } catch {
     // Nothing remembered
+  }
+}
+
+/**
+ * Forgets every table's assessment state and monitor gap in a session, so the gate
+ * reads the markers again.
+ */
+export function clearImpactChecks(sessionId: string): void {
+  const prefixes = [IC_PREFIX, MG_PREFIX].map((p) => `${p}${validateSessionId(sessionId)}_`);
+  try {
+    for (const filename of readdirSync(CACHE_DIR)) {
+      if (!prefixes.some((p) => filename.startsWith(p))) continue;
+      try {
+        unlinkSync(join(CACHE_DIR, filename));
+      } catch {
+        // Already gone
+      }
+    }
+  } catch {
+    // Nothing to clear
+  }
+}
+
+// --- End-of-turn reminder being delivered ---
+
+export type PendingReminder = { id: string; text: string };
+
+function reminderPath(sessionId: string): string {
+  return join(CACHE_DIR, `${REMINDER_PREFIX}${validateSessionId(sessionId)}`);
+}
+
+/** The reminder a previous attempt tried to deliver, so a retry reuses its message id. */
+export function getPendingReminder(sessionId: string): PendingReminder | null {
+  try {
+    const value = JSON.parse(readFileSync(reminderPath(sessionId), "utf8"));
+    return typeof value?.id === "string" && typeof value?.text === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setPendingReminder(sessionId: string, reminder: PendingReminder): void {
+  writeSecure(reminderPath(sessionId), JSON.stringify(reminder));
+}
+
+export function clearPendingReminder(sessionId: string): void {
+  try {
+    unlinkSync(reminderPath(sessionId));
+  } catch {
+    // Nothing pending
   }
 }
 

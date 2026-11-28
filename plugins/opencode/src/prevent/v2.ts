@@ -19,12 +19,21 @@
  */
 import type { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
-import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { posix, win32 } from "node:path";
 import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/install-beacon.ts";
 import { parsePatchOpsV2 } from "./apply-patch.ts";
-import { createPrevent, findMarkers } from "./core.ts";
-import { forgetMarkerLines, getRememberedMarkerLines, rememberMarkerLines } from "./cache.ts";
+import { createPrevent, findMarkers, MAX_CALL_RECORDS } from "./core.ts";
+import {
+  clearImpactChecks,
+  clearPendingReminder,
+  forgetMarkerLines,
+  getPendingReminder,
+  getRememberedMarkerLines,
+  rememberMarkerLines,
+  setPendingReminder,
+} from "./cache.ts";
 
 type Context = Plugin.Context;
 
@@ -33,16 +42,56 @@ const SHELL_TOOL = "shell";
 const MARKER_LINE = /MC_(?:IMPACT_CHECK_COMPLETE|MONITOR_GAP): \S+/g;
 const REMINDER_DESCRIPTION = "Monte Carlo Prevent: validation reminder";
 const REMINDER_SOURCE = "mc-prevent";
+const ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 /**
- * `path` resolved the way OpenCode resolves a tool path (`resolvePath` in
- * packages/core/src/file-access.ts): `~` is home, then lexically against `base`, so
- * `..` is normalized whether or not the folders in between exist.
+ * A new session message id in OpenCode's format (`SessionMessage.ID.create`: `msg_`, 12
+ * hex digits of time, 14 random base-62 characters), so messages sort by creation.
  */
-function resolvePath(path: string, base: string): string {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/")) return resolve(base, join(homedir(), path.slice(2)));
-  return resolve(base, path);
+function messageID(): string {
+  const time = (BigInt(Date.now()) * 0x1000n).toString(16).padStart(12, "0").slice(-12);
+  return "msg_" + time + Array.from(randomBytes(14), (b) => ID_CHARS[b % 62]).join("");
+}
+
+/**
+ * `input` resolved the way OpenCode resolves a tool path (`resolvePath` in
+ * packages/core/src/file-access.ts, `windowsPath` in packages/util/src/fs-util.ts): on
+ * Windows a shell-style drive path (`/c/`, `/mnt/c/`, `/cygdrive/c/`, `/c:/`) names
+ * the drive; `~` is home; then lexically against `base`, so `..` is normalized whether
+ * or not the folders in between exist.
+ */
+export function resolveToolPath(
+  input: string,
+  base: string,
+  platform: string = process.platform,
+  home: string = homedir()
+): string {
+  const lib = platform === "win32" ? win32 : posix;
+  const drive = (_: string, letter: string) => `${letter.toUpperCase()}:/`;
+  const normalized =
+    platform === "win32"
+      ? input
+          .replace(/^\/([a-zA-Z]):(?:[\\/]|$)/, drive)
+          .replace(/^\/([a-zA-Z])(?:\/|$)/, drive)
+          .replace(/^\/cygdrive\/([a-zA-Z])(?:\/|$)/, drive)
+          .replace(/^\/mnt\/([a-zA-Z])(?:\/|$)/, drive)
+      : input;
+  if (normalized === "~") return lib.resolve(base, home);
+  if (normalized.startsWith("~/") || (platform === "win32" && normalized.startsWith("~\\"))) {
+    return lib.resolve(base, lib.join(home, normalized.slice(2)));
+  }
+  return lib.resolve(base, normalized);
+}
+
+const resolvePath = (path: string, base: string) => resolveToolPath(path, base);
+
+/** A file's content digest, or null when it doesn't exist or can't be read. */
+function fingerprint(path: string): string | null {
+  try {
+    return createHash("sha256").update(readFileSync(path)).digest("hex");
+  } catch {
+    return null;
+  }
 }
 
 function editedPaths(tool: string, input: any, base: string): string[] {
@@ -94,6 +143,9 @@ export async function setup(ctx: Context) {
     return ctx.location.directory;
   }
 
+  // Per patch call (session + call id): each file's content digest before the call.
+  const patchSnapshots = new Map<string, Map<string, string | null>>();
+
   await ctx.tool.hook("execute.before", async (event) => {
     const { tool, sessionID, id } = event;
     if (remote || (!EDIT_TOOLS.has(tool) && tool !== SHELL_TOOL)) return;
@@ -111,29 +163,46 @@ export async function setup(ctx: Context) {
     } catch {
       return; // Never block the engineer on unexpected input
     }
-    if (EDIT_TOOLS.has(tool)) await prevent.gateEdit(sessionID, id, filePaths);
-    else await prevent.checkCommit(sessionID, command, cwd);
+    if (!EDIT_TOOLS.has(tool)) return prevent.checkCommit(sessionID, command, cwd);
+    const key = `${sessionID}\0${id}`;
+    if (tool === "patch") {
+      // What each file held before the call, so a patch that fails partway is tracked
+      // for the files it changed and no others.
+      patchSnapshots.set(key, new Map(filePaths.map((p) => [p, fingerprint(p)])));
+      for (const k of patchSnapshots.keys()) {
+        if (patchSnapshots.size <= MAX_CALL_RECORDS) break;
+        patchSnapshots.delete(k);
+      }
+    }
+    try {
+      await prevent.gateEdit(sessionID, id, filePaths);
+    } catch (e) {
+      patchSnapshots.delete(key);
+      throw e;
+    }
   });
 
   await ctx.tool.hook("execute.after", async (event) => {
     try {
       if (remote || !EDIT_TOOLS.has(event.tool)) return;
-      // A failed `patch` may have applied its first files before the one that failed
-      // (OpenCode applies them in order), so its files are still checked: tracking
-      // counts a file only if it is a model now or was one before the call.
-      if (event.status !== "completed" && event.tool !== "patch") {
+      const key = `${event.sessionID}\0${event.id}`;
+      const before = patchSnapshots.get(key);
+      patchSnapshots.delete(key);
+      if (event.status === "completed") {
+        const base = await sessionDirectory(event.sessionID);
+        prevent.trackEdit(event.sessionID, event.id, editedPaths(event.tool, event.input, base));
+      } else if (before) {
+        // OpenCode applies a patch's files in order, so one that fails partway has
+        // changed the files before the failure: track those.
+        const changed = [...before].filter(([path, digest]) => fingerprint(path) !== digest).map(([path]) => path);
+        prevent.trackEdit(event.sessionID, event.id, changed);
+      } else {
         prevent.dropCall(event.sessionID, event.id);
-        return;
       }
-      const base = await sessionDirectory(event.sessionID);
-      prevent.trackEdit(event.sessionID, event.id, editedPaths(event.tool, event.input, base));
     } catch {
       // Never block on error
     }
   });
-
-  // The question being delivered, per session, until OpenCode admits it.
-  const pendingReminders = new Map<string, { id: string; text: string }>();
 
   await ctx.session.hook("experimental.idle", async (event) => {
     try {
@@ -145,28 +214,23 @@ export async function setup(ctx: Context) {
 
       const reminder = prevent.turnEndReminder(sessionID);
       if (!reminder) return;
-      // A call that failed after OpenCode admitted the message leaves the question in
-      // the session; find it by its id rather than ask twice.
-      let pending = pendingReminders.get(sessionID);
+      // The message id is chosen once and kept in the session cache until OpenCode
+      // admits the message. OpenCode admits an id only once, so a retry after a call
+      // that failed once the message was in (or after a reload) doesn't ask twice.
+      let pending = getPendingReminder(sessionID);
       if (pending?.text !== reminder.text) {
-        pending = { id: randomUUID(), text: reminder.text };
-        pendingReminders.set(sessionID, pending);
+        pending = { id: messageID(), text: reminder.text };
+        setPendingReminder(sessionID, pending);
       }
-      const reminderID = pending.id;
-      const messages: any[] = await ctx.session.context({ sessionID }).catch(() => []);
-      const admitted = (messages ?? []).some(
-        (m) => m?.metadata?.source === REMINDER_SOURCE && m.metadata.reminderID === reminderID
-      );
-      if (!admitted) {
-        await ctx.session.synthetic({
-          sessionID,
-          text: reminder.text,
-          description: REMINDER_DESCRIPTION,
-          metadata: { source: REMINDER_SOURCE, reminderID },
-        });
-      }
+      await ctx.session.synthetic({
+        sessionID,
+        id: pending.id as any,
+        text: reminder.text,
+        description: REMINDER_DESCRIPTION,
+        metadata: { source: REMINDER_SOURCE },
+      });
       // Only once it is admitted, so a failed admission is retried at the next idle.
-      pendingReminders.delete(sessionID);
+      clearPendingReminder(sessionID);
       prevent.markReminded(sessionID, reminder);
     } catch {
       // Best-effort; the SKILL.md instructions are the fallback
@@ -199,7 +263,9 @@ export async function setup(ctx: Context) {
         if (event.type === "session.text.ended") {
           rememberMarkerLines(event.data.sessionID, event.data.text.match(MARKER_LINE) ?? []);
         } else if (event.type === "session.revert.committed") {
+          // The revert may have removed the messages an assessment was accepted from.
           forgetMarkerLines(event.data.sessionID);
+          clearImpactChecks(event.data.sessionID);
         } else if (event.type === "session.created") {
           if (event.location && event.location.directory !== ctx.location.directory) continue;
           void ensureToolkitIdsAndBeacon().catch(() => {});
