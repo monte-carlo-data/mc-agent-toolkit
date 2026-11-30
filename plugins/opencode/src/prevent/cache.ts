@@ -466,43 +466,19 @@ function parseDbtProjectPaths(projectYmlPath: string): Partial<DbtPaths> {
 }
 
 /**
- * dbt project paths for the nearest project containing filePath, or defaults
- * when there is none, it isn't a regular file, or it can't be read.
- */
-export function getDbtPaths(filePath: string): DbtPaths {
-  return nearestDbtProject(filePath).paths;
-}
-
-/**
- * The folder of the nearest project containing filePath (null when there is
- * none) and its dbt paths, with defaults as getDbtPaths gives them.
+ * The folder of the nearest dbt_project.yml above filePath (null when there is
+ * none) and the paths it configures, with defaults for the rest. Defaults also
+ * apply when the file can't be read: the project is still there, it just can't
+ * say which folders it uses. Only regular files count, as in findDbtProjectYmls.
  */
 export function nearestDbtProject(filePath: string): { dir: string | null; paths: DbtPaths } {
-  const nearest = findNearestDbtProjectEntry(filePath);
-  if (nearest === null) return { dir: null, paths: { ...DBT_DEFAULT_PATHS } };
+  const nearest = findDbtProjectYmls(filePath)[0];
+  if (nearest === undefined) return { dir: null, paths: { ...DBT_DEFAULT_PATHS } };
   const dir = dirname(nearest);
-  if (!isRegularFile(nearest)) return { dir, paths: { ...DBT_DEFAULT_PATHS } };
   try {
     return { dir, paths: getDbtProjectPaths(nearest) };
   } catch {
     return { dir, paths: { ...DBT_DEFAULT_PATHS } };
-  }
-}
-
-/**
- * The nearest entry of any kind named dbt_project.yml above filePath, as main's
- * lookup found it: a directory or FIFO there still marks the nearest project
- * (with default settings), so this rule never gates less than main did. Only a
- * regular file is ever read.
- */
-function findNearestDbtProjectEntry(filePath: string): string | null {
-  let directory = dirname(resolve(filePath));
-  while (true) {
-    const candidate = join(directory, "dbt_project.yml");
-    if (existsSync(candidate)) return candidate;
-    const parent = dirname(directory);
-    if (parent === directory) return null;
-    directory = parent;
   }
 }
 

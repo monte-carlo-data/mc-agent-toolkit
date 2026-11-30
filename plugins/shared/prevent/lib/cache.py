@@ -460,18 +460,21 @@ def _parse_dbt_project_paths(project_yml_path: str) -> dict:
     return result
 
 
-def get_dbt_paths(file_path: str) -> dict:
-    """Get dbt project paths for the nearest project containing file_path.
+def nearest_dbt_project(file_path: str) -> tuple[str | None, dict]:
+    """The folder of the nearest dbt_project.yml above file_path (None when there is none)
+    and the paths it configures, with defaults for the rest.
 
-    Returns defaults if no dbt_project.yml found, or if it can't be read.
+    Defaults also apply when the file can't be read: the project is still there, it just
+    can't say which folders it uses.
     """
     project_ymls = find_dbt_project_ymls(file_path)
     if not project_ymls:
-        return dict(DBT_DEFAULT_PATHS)
+        return None, dict(DBT_DEFAULT_PATHS)
+    project_dir = os.path.dirname(project_ymls[0])
     try:
-        return get_dbt_project_paths(project_ymls[0])
+        return project_dir, get_dbt_project_paths(project_ymls[0])
     except OSError:
-        return dict(DBT_DEFAULT_PATHS)
+        return project_dir, dict(DBT_DEFAULT_PATHS)
 
 
 def get_dbt_project_paths(project_yml: str) -> dict:

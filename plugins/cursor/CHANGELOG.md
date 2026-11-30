@@ -9,7 +9,9 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Prevent: dbt folder names now count only in the part of a file's path below its nearest `dbt_project.yml`, in every editor. Before, a folder above the project could change a file's result. A project checked out under a folder named `models` (or `macros`, `snapshots`) had plain SQL outside its dbt folders gated as a model. Under a folder named `macros`, a model could also be named as a macro. A file with no `dbt_project.yml` above it is still checked against every folder in its path. One layout is no longer gated: a file whose nearest `dbt_project.yml` sits inside a folder that a project outside the file's parent folders reaches with a `../` model path. Prevent only reads the `dbt_project.yml` files in the folders above a file, so it can't see that project.
+- Prevent: dbt folder names now count only in the part of a file's path below its nearest `dbt_project.yml`. Before, a folder above the project could change a file's result. A project checked out under a folder named `models` (or `macros`, `snapshots`) had plain SQL outside its dbt folders gated as a model, and under a folder named `macros` a model could be named as a macro. A file with no `dbt_project.yml` above it is still checked against every folder in its path, and a directory or named pipe called `dbt_project.yml` is not a project, in every editor.
+- Prevent: a symlink is now classified by its target even when the link's own name has no `.sql` or `.yml` extension, and a file linked to a macro is named as a macro.
+- Prevent: one layout is no longer gated: a file whose nearest `dbt_project.yml` is a stray one inside a folder that a project outside the file's parent folders reaches with a `../` model path. Prevent only reads the `dbt_project.yml` files in the folders above a file, so it can't see that project.
 
 ## [1.34.1] - 2026-11-30
 

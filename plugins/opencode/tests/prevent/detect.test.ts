@@ -269,7 +269,7 @@ describe("folders above the project", () => {
     });
   }
 
-  // The ticket's case: /home/u/analyses/proj/models/orders.sql, on disk.
+  // A model of a project checked out at /home/u/analyses/proj, on disk.
   it("gates an existing model under an analyses checkout", () => {
     const project = projectUnder("home", "analyses");
     const path = join(project, "models", "orders.sql");
@@ -279,7 +279,7 @@ describe("folders above the project", () => {
     expect(extractTableName(path)).toBe("orders");
   });
 
-  // The ticket's case: dbt-looking SQL outside the project's dbt folders.
+  // dbt-looking SQL outside the dbt folders of a project checked out under `models`.
   it("does not gate existing SQL outside the dbt folders under a models checkout", () => {
     const project = projectUnder("home", "models");
     for (const rel of ["scripts/adhoc.sql", "seeds/x.sql"]) {
@@ -299,6 +299,40 @@ describe("folders above the project", () => {
     expect(isMacroFile(path)).toBe(false);
     expect(extractTableName(path)).toBe("x");
   });
+
+  // No configured folder holds the file, so only the folder-name rule gates it.
+  for (const ancestor of ["seeds", "analyses"]) {
+    it(`keeps the folder-name rule under a ${ancestor} ancestor`, () => {
+      const project = projectUnder(ancestor);
+      writeFileSync(join(project, "dbt_project.yml"), "model-paths: ['transformations']\n");
+      expect(isDbtModel(join(project, "lib", "transformations", "x.sql"))).toBe(true);
+    });
+  }
+
+  // The project's own folder is above the cut too.
+  it("does not count a project folder named like a model folder", () => {
+    const project = join(tmpDir, "models");
+    mkdirSync(project);
+    writeFileSync(join(project, "dbt_project.yml"), "name: proj\n");
+    expect(isDbtModel(join(project, "scripts", "x.sql"))).toBe(false);
+    expect(isDbtModel(join(project, "x.sql"))).toBe(false);
+    expect(isDbtModel(join(project, "models", "y.sql"))).toBe(true);
+  });
+
+  // A project file that can't be read gives the default names, below its folder.
+  it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)(
+    "still ends the path at a project that can't be read",
+    () => {
+      const project = projectUnder("models");
+      chmodSync(join(project, "dbt_project.yml"), 0);
+      try {
+        expect(isDbtModel(join(project, "scripts", "x.sql"))).toBe(false);
+        expect(isDbtModel(join(project, "models", "y.sql"))).toBe(true);
+      } finally {
+        chmodSync(join(project, "dbt_project.yml"), 0o644);
+      }
+    }
+  );
 
   it("matches every folder without a project", () => {
     expect(isDbtModel(join(tmpDir, "models", "scripts", "x.sql"))).toBe(true);
@@ -352,7 +386,7 @@ function write(path: string, text = MODEL_SQL): string {
 // sits inside one of that project's configured model/macro/snapshot folders and
 // not inside one of its seed or analysis folders. Names come from the exact
 // check when any project contains the file.
-// A link is classified by where it leads.
+// A file counts by where it sits and by where its symlinks lead.
 describe("linked paths", () => {
   it("gates a workspace folder linked to the model folder", () => {
     const p = project(join(tmpDir, "p"));
@@ -381,13 +415,41 @@ describe("linked paths", () => {
     expect(extractTableName(path)).toBe("orders");
   });
 
-  // The link's target, not the folder it sits in, decides.
+  // The link's target gates it; the folder it sits in doesn't.
   it("gates a model folder linked from under an analyses checkout", () => {
     const p = project(join(tmpDir, "analyses", "proj"));
     write(join(p, "models", "orders.sql"));
     mkdirSync(join(tmpDir, "links"));
     symlinkSync(join(p, "models"), join(tmpDir, "links", "m"));
     expect(isDbtModel(join(tmpDir, "links", "m", "orders.sql"))).toBe(true);
+  });
+
+  it("gates a link without an extension to a model", () => {
+    const p = project(join(tmpDir, "p"));
+    write(join(p, "models", "orders.sql"));
+    writeFileSync(join(p, "models", "schema.yml"), "version: 2\n");
+    mkdirSync(join(p, "links"));
+    symlinkSync(join(p, "models", "orders.sql"), join(p, "links", "orders"));
+    symlinkSync(join(p, "models", "schema.yml"), join(p, "links", "schema"));
+    expect(isDbtModel(join(p, "links", "orders"))).toBe(true);
+    expect(extractTableName(join(p, "links", "orders"))).toBe("orders");
+    expect(isDbtSchemaFile(join(p, "links", "schema"))).toBe(true);
+  });
+
+  it("does not gate a file without an extension", () => {
+    const p = project(join(tmpDir, "p"));
+    expect(isDbtModel(write(join(p, "models", "orders")))).toBe(false);
+  });
+
+  it("names a file linked to a macro as a macro", () => {
+    const p = project(join(tmpDir, "p"));
+    write(join(p, "macros", "filter.sql"), MACRO_SQL);
+    mkdirSync(join(p, "notes"));
+    symlinkSync(join(p, "macros", "filter.sql"), join(p, "notes", "filter.sql"));
+    const path = join(p, "notes", "filter.sql");
+    expect(isDbtModel(path)).toBe(true);
+    expect(isMacroFile(path)).toBe(true);
+    expect(extractTableName(path)).toBe("macro:filter");
   });
 
   it("does not gate a file linked to a seed", () => {
@@ -456,7 +518,10 @@ describe("nested projects", () => {
     expect(isDbtSchemaFile(join(o, "models", "staging", "schema.yml"))).toBe(true);
   });
 
-  // Only the folders below the nearest project carry its folder names.
+  // Only the folders below the nearest project carry its folder names. The
+  // outer project's models live in `transformations`; with the default
+  // `models`, its exact configured folder would gate scripts/x.sql, as dbt
+  // builds it.
   it("does not gate inner folders under a models folder between projects", () => {
     const o = project(join(tmpDir, "outer"), "model-paths: ['transformations']\n");
     const i = project(join(o, "models", "inner"));
@@ -488,6 +553,36 @@ describe("nested projects", () => {
 });
 
 // Fixtures from review, each built by dbt.
+// Which project's settings and exclusions apply when projects nest.
+describe("nested project selection", () => {
+  // Only the inner project names `models`; the outer one would not gate lib/models.
+  it("takes folder names from the nearest project", () => {
+    const o = project(join(tmpDir, "outer"), "model-paths: ['transformations']\n");
+    const i = project(join(o, "x", "inner"), "model-paths: ['src/models']\n");
+    expect(isDbtModel(join(i, "lib", "models", "y.sql"))).toBe(true);
+  });
+
+  // dbt reads seed and model folders separately and builds this as the outer
+  // project's model.
+  it("does not let an outer seed folder holding a nested project ungate outer models", () => {
+    const o = project(join(tmpDir, "outer"), "seed-paths: ['models/inner']\n");
+    const i = project(join(o, "models", "inner"));
+    const path = write(join(i, "scripts", "x.sql"));
+    expect(isDbtModel(path)).toBe(true);
+    expect(isDbtSchemaFile(join(i, "scripts", "schema.yml"))).toBe(true);
+    expect(extractTableName(path)).toBe("x");
+  });
+
+  it("names an outer macro under a nested project as a macro", () => {
+    const o = project(join(tmpDir, "outer"));
+    const i = project(join(o, "macros", "inner"));
+    const path = write(join(i, "scripts", "filter.sql"), MACRO_SQL);
+    expect(isDbtModel(path)).toBe(true);
+    expect(isMacroFile(path)).toBe(true);
+    expect(extractTableName(path)).toBe("macro:filter");
+  });
+});
+
 describe("configured paths", () => {
   it("gates despite an exclusion sharing a basename with an unrelated folder", () => {
     const o = project(join(tmpDir, "outer"), "model-paths: ['src/models']\nseed-paths: ['data/seeded']\n");
@@ -515,13 +610,18 @@ describe("configured paths", () => {
     expect(isDbtSchemaFile(join(nested, "schema.yml"))).toBe(false);
   });
 
-  // OpenCode takes any entry named dbt_project.yml as the nearest project (see
-  // below), so the folders above the directory don't count either.
-  it("does not see a project outside the file's ancestry beside a directory named dbt_project.yml", () => {
+  // A directory named dbt_project.yml is not a project, so every folder still counts.
+  it("gates a file whose project is outside its ancestry beside a directory named dbt_project.yml", () => {
     project(join(tmpDir, "build"), "model-paths: ['../models']\n");
     mkdirSync(join(tmpDir, "models", "nested", "dbt_project.yml"), { recursive: true });
-    expect(isDbtModel(write(join(tmpDir, "models", "nested", "orders.sql")))).toBe(false);
-    expect(isDbtSchemaFile(join(tmpDir, "models", "nested", "schema.yml"))).toBe(false);
+    expect(isDbtModel(write(join(tmpDir, "models", "nested", "orders.sql")))).toBe(true);
+    expect(isDbtSchemaFile(join(tmpDir, "models", "nested", "schema.yml"))).toBe(true);
+  });
+
+  it("does not end the path at a FIFO named dbt_project.yml", () => {
+    mkdirSync(join(tmpDir, "models", "nested"), { recursive: true });
+    expect(Bun.spawnSync(["mkfifo", join(tmpDir, "models", "nested", "dbt_project.yml")]).exitCode).toBe(0);
+    expect(isDbtModel(join(tmpDir, "models", "nested", "x.sql"))).toBe(true);
   });
 
   it("reaches the outer project through a symlink alias", () => {
@@ -545,13 +645,11 @@ describe("configured paths", () => {
     expect(isDbtModel(join(tmpDir, "links", "alias", "orders.sql"))).toBe(true);
   });
 
-  // Main's OpenCode lookup took any entry named dbt_project.yml as the nearest
-  // project, with default settings when it isn't a readable file.
-  it("reads a directory named like a project file as the nearest project with defaults, as on main", () => {
-    const o = project(join(tmpDir, "outer"), "model-paths: ['transformations']\n");
-    mkdirSync(join(o, "x", "dbt_project.yml"), { recursive: true });
-    expect(isDbtModel(write(join(o, "x", "models", "a.sql")))).toBe(true);
-    expect(isDbtSchemaFile(join(o, "x", "models", "schema.yml"))).toBe(true);
+  // The folder-name rule reads the nearest real project's folder names.
+  it("does not let a directory named like a project file hide the nearest project", () => {
+    const r = project(join(tmpDir, "r"), "model-paths: ['x/models2']\n");
+    mkdirSync(join(r, "other", "models2", "sub", "dbt_project.yml"), { recursive: true });
+    expect(isDbtModel(write(join(r, "other", "models2", "sub", "a.sql")))).toBe(true);
   });
 
   it("skips a directory named like a project file", () => {
@@ -562,7 +660,7 @@ describe("configured paths", () => {
 });
 
 // Cases only the exact check gates: a seed or analysis folder elsewhere shares
-// a folder name with the file's path, so main's name rule excludes it.
+// a folder name with the file's path, so the folder-name rule excludes it.
 describe("exact folder matching", () => {
   it("resolves a parent segment", () => {
     const p = project(join(tmpDir, "p"), "model-paths: ['../p/core']\nseed-paths: ['data/stuff']\n");
@@ -674,7 +772,7 @@ describe("unreadable projects", () => {
   });
 });
 
-// The exact check can only veto a macro name main's rule gives, never add one.
+// The exact check can only veto a macro name the folder-name rule gives, never add one.
 describe("naming never macro where main says model", () => {
   it("names a sibling project's model beside an inner macro root as a model", () => {
     project(join(tmpDir, "build"), "model-paths: ['../models']\n");
@@ -730,7 +828,7 @@ describe("canonical paths", () => {
   });
 
   // Resolving is reached here, so its failure must fall back, not throw.
-  it("classifies through a deep symlink chain where main's rule does not decide", () => {
+  it("classifies through a deep symlink chain where the folder-name rule does not decide", () => {
     const p = project(join(tmpDir, "p"));
     mkdirSync(join(p, "real"));
     symlinkChain(join(p, "chain"), 1100, "../real");

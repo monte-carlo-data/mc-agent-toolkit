@@ -1,7 +1,7 @@
 """dbt SQL file detection. Reads dbt_project.yml paths (cached) instead of hardcoding folder names."""
 import os
 
-from lib.cache import DBT_DEFAULT_PATHS, find_dbt_project_ymls, get_dbt_project_paths
+from lib.cache import find_dbt_project_ymls, get_dbt_project_paths, nearest_dbt_project
 
 REF_PATTERNS = ["{{ ref(", "{{ source("]
 DBT_BLOCK_PATTERNS = ["{% macro", "{% snapshot"]
@@ -39,15 +39,10 @@ def _nearest_project(path: str) -> tuple[list[str], dict]:
     dbt_project.yml every folder in path counts, against the default names; with one
     that can't be read, the folders below it count, against the default names.
     """
-    ymls = find_dbt_project_ymls(path)
-    if not ymls:
-        return _parts(path), dict(DBT_DEFAULT_PATHS)
-    below = os.path.relpath(os.path.abspath(path), os.path.dirname(ymls[0]))
-    try:
-        paths = get_dbt_project_paths(ymls[0])
-    except OSError:
-        paths = dict(DBT_DEFAULT_PATHS)
-    return _parts(below), paths
+    project_dir, paths = nearest_dbt_project(path)
+    if project_dir is None:
+        return _parts(path), paths
+    return _parts(os.path.relpath(os.path.abspath(path), project_dir)), paths
 
 
 def _by_folder_names(path: str, keys) -> bool:
@@ -80,16 +75,18 @@ def _spellings(file_path: str) -> list[str]:
     return [absolute] if real == absolute else [absolute, real]
 
 
-def _projects(path: str) -> list[tuple[str, dict]]:
-    """Each readable dbt project above path, as (project folder, its paths).
+def _projects(path: str) -> list[tuple[str, dict, bool]]:
+    """Each readable dbt project above path, as (project folder, its paths, whether it
+    is the nearest project).
 
     A project whose file can't be read is skipped: it says nothing about the file, and
     another project may still own it.
     """
     projects = []
-    for yml in find_dbt_project_ymls(path):
+    ymls = find_dbt_project_ymls(path)
+    for yml in ymls:
         try:
-            projects.append((os.path.dirname(yml), get_dbt_project_paths(yml)))
+            projects.append((os.path.dirname(yml), get_dbt_project_paths(yml), yml == ymls[0]))
         except OSError:
             continue
     return projects
@@ -117,10 +114,17 @@ def _inside(path: str, roots, ignore_case: bool) -> bool:
     return False
 
 
-def _project_holds(path: str, project_dir: str, paths: dict, keys) -> bool:
-    """True if path is inside one of the project's folders under keys (any case) and not
-    inside one of its seed or analysis folders (exact case)."""
-    if _inside(path, _roots(project_dir, paths, EXCLUDED_KEYS), ignore_case=False):
+def _project_holds(path: str, project_dir: str, paths: dict, keys, nearest: bool) -> bool:
+    """True if path is inside one of the project's folders under keys (any case) and, when
+    the project is the file's nearest, not inside one of its seed or analysis folders
+    (exact case).
+
+    An outer project's seed or analysis folder doesn't exclude a file inside a nested
+    project: dbt reads seed and model folders separately, so it still builds the outer
+    project's model there, and the folder-name rule takes exclusions from the nearest
+    project alone.
+    """
+    if nearest and _inside(path, _roots(project_dir, paths, EXCLUDED_KEYS), ignore_case=False):
         return False
     return _inside(path, _roots(project_dir, paths, keys), ignore_case=True)
 
@@ -139,8 +143,8 @@ def _counts(file_path: str, keys) -> bool:
         if path != file_path and _by_folder_names(path, keys):
             return True
     for path in spellings:
-        for project_dir, paths in _projects(path):
-            if _project_holds(path, project_dir, paths, keys):
+        for project_dir, paths, nearest in _projects(path):
+            if _project_holds(path, project_dir, paths, keys, nearest):
                 return True
     return False
 
@@ -163,6 +167,16 @@ MODEL_EXTENSIONS = (".sql",)
 SCHEMA_EXTENSIONS = (".yml", ".yaml")
 
 
+def _extension(file_path: str) -> str:
+    """The lower-cased extension of file_path, or of its target when file_path is a
+    symlink without a dbt extension: editing `links/orders`, a link to
+    `models/orders.sql`, edits the model."""
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext in MODEL_EXTENSIONS + SCHEMA_EXTENSIONS or not os.path.islink(file_path):
+        return ext
+    return os.path.splitext(_realpath(file_path, file_path))[1].lower()
+
+
 def may_be_dbt_file(path: str) -> bool:
     """Path-only check, for when the file can't be classified: any extension dbt gating acts on.
 
@@ -182,7 +196,7 @@ def is_dbt_model(file_path: str, content: str | None = None) -> bool:
     with custom paths like 'transformations/' instead of 'models/' are handled.
 
     Rules:
-    - Extension is .sql
+    - Extension is .sql, or the file is a symlink to a .sql file
     - Counted by either rule, for the path as written or with symlinks resolved:
       - folder names: a folder of the path below the nearest dbt_project.yml (every
         folder when there is none) is named like one of that project's model, macro,
@@ -195,8 +209,7 @@ def is_dbt_model(file_path: str, content: str | None = None) -> bool:
     When content is given (for example a staged blob), it is scanned instead of
     the file on disk, and whether the file exists doesn't matter.
     """
-    ext = os.path.splitext(file_path)[1].lower()
-    if ext not in MODEL_EXTENSIONS:
+    if _extension(file_path) not in MODEL_EXTENSIONS:
         return False
 
     if not _counts(file_path, GATED_KEYS):
@@ -222,8 +235,7 @@ def is_dbt_schema_file(file_path: str) -> bool:
 
     Used by PostToolUse for tracking edits, but not for PreToolUse gating.
     """
-    ext = os.path.splitext(file_path)[1].lower()
-    if ext not in SCHEMA_EXTENSIONS:
+    if _extension(file_path) not in SCHEMA_EXTENSIONS:
         return False
 
     return _counts(file_path, MODEL_KEYS)
@@ -232,25 +244,34 @@ def is_dbt_schema_file(file_path: str) -> bool:
 def is_macro_file(file_path: str) -> bool:
     """Check if file_path should be named as a macro.
 
-    The folder-name rule names it first: a folder of the written path below its nearest
-    project named exactly (same case) like one of that project's macro folders. The exact
-    check can only veto that, never add a macro name, so a model never drops out of the
-    commit-time table list. When some project's configured model, macro, or snapshot folder holds the
-    file, it stays a macro only if a macro folder holds it and no model or snapshot
-    folder of any project does: dbt builds models/macros/x.sql as a model.
+    It needs a folder named exactly (same case) like one of the nearest project's macro
+    folders, in the path as written or with symlinks resolved. When some project's
+    configured model, macro, or snapshot folder holds the file, those folders decide: it
+    is a macro only if a macro folder holds it and no model or snapshot folder of any
+    project does, since dbt builds models/macros/x.sql as a model. Otherwise only a
+    folder below the nearest project counts, as in gating. For an absolute path with no
+    symlinks, every macro name it gives the older rule (the same folder names anywhere
+    in the written path) gave too, so a model never drops out of the commit-time table
+    list.
     """
-    parts, paths = _nearest_project(file_path)
-    if not set(parts) & _folder_names(paths, MACRO_KEYS):
+    spellings = _spellings(file_path)
+    below = anywhere = False
+    for path in spellings:
+        parts, paths = _nearest_project(path)
+        names = _folder_names(paths, MACRO_KEYS)
+        below = below or bool(set(parts) & names)
+        anywhere = anywhere or bool(set(_parts(path)) & names)
+    if not anywhere:
         return False
     held = set()
-    for path in _spellings(file_path):
-        for project_dir, paths in _projects(path):
+    for path in spellings:
+        for project_dir, paths, _ in _projects(path):
             for key in GATED_KEYS:
                 if _inside(path, _roots(project_dir, paths, (key,)), ignore_case=True):
                     held.add(key)
     if held:
         return "macro-paths" in held and not held & {"model-paths", "snapshot-paths"}
-    return True
+    return below
 
 
 def extract_table_name(file_path: str) -> str:
