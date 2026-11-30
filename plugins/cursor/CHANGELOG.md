@@ -5,6 +5,27 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Cursor will be d
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.0] - 2026-11-28
+
+### Added
+
+- OpenCode: the plugin now loads on OpenCode 2.x as well as 1.x, from the same files, so Prevent's edit gate, edit tracking, commit checkpoint, end-of-turn reminder and the toolkit MCP headers work on both. It is tested on OpenCode 1.19.6 and 2.4.1. On 2.x the gate covers the `edit`, `write` and `patch` tools, and the commit checkpoint covers `shell`. The end-of-turn reminder behaves differently on 2.x: the agent takes one more step and asks you about validation, as in Claude Code, where 1.x adds the question without a reply. On 2.x a completion marker counts only in the agent's own reply, and one written before the session was compacted still counts, unless you revert the conversation. Nothing is gated in a session on a remote OpenCode workspace. On 2.x, the end-of-turn reminder for models a subagent changes goes to the session that started it, and that session accepts the subagent's assessment.
+
+### Changed
+
+- OpenCode: the installer and the `opencode.json` template register the plugin as `"./.opencode/plugins/mc-agent-toolkit"`. OpenCode 2.x reads the old entry, `".opencode/plugins/mc-agent-toolkit"`, as an npm package name, fails to install it and logs a warning; the plugin still runs from its folder. The installer now says how to fix an existing entry. OpenCode 1.x accepts both. The installer skips the plugin's dev dependencies.
+- OpenCode: the commit checkpoint finds staged models from the repository root when the commit runs in a subdirectory, and it runs `git` through Node's `child_process` instead of `Bun.spawn`, so it works when OpenCode runs plugins under Node.
+
+### Fixed
+
+- OpenCode: the plugin's tests no longer write to your real OpenCode config or send the install beacon to Monte Carlo. A hook test that created a session ran the real beacon.
+- OpenCode: the commit checkpoint asks once for each staged change. Before, it blocked every retry of the same commit with the same question while the assessment stood, so the agent couldn't commit after you answered. Changing a staged model's content asks again. The checkpoint now reads each model's staged content rather than the working copy, and it asks only for a command that runs `git commit` (also after `cd`, including `cd ~/…`, or with `git -C`), not for one that only mentions it, such as an `echo`, or for a dry run. A `cd` to a folder it can't resolve, such as one named by a shell variable, leaves the checkpoint in the folder before it. Because the checkpoint runs before you approve the command, its git calls run with the repository's `core.fsmonitor` command and lazy fetching turned off.
+- OpenCode: a model path that is a named pipe no longer hangs OpenCode; Prevent reads only regular files.
+- OpenCode: the commit checkpoint follows the shell more closely. It finds `git commit` inside `bash -c`, `sh -c` and `eval`, after `env` given by its full path, and after a `cd` that may not have run (after `||`, inside `if` or a loop, before `&`), and it then checks every folder the commit may run in. A `cd` inside a `( … )` subshell or a heredoc no longer moves it, and a message such as `-m "--dry-run"` is no longer read as a dry run. Files that `git add` stages earlier in the same command now count, as do `git commit -a` and `git commit <paths>`. On OpenCode 1.x it uses the `bash` tool's `workdir`.
+- OpenCode: the commit checkpoint's message now says that git did not run, and tells the agent to ask you, wait for your answer, then run the same command again, and not to commit another way if you say no.
+- OpenCode: the commit checkpoint stops any git call after 10 seconds, and it judges a staged `.sql` file over 1 MiB by its folder without reading it.
+- OpenCode: on 2.x the install beacon is sent when the plugin loads, so the first session is counted.
+
 ## [1.33.4] - 2026-11-27
 
 ### Changed

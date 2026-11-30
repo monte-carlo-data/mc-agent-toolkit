@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, mock } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, unlinkSync } from "fs";
 import { join } from "path";
+import { execFileSync } from "child_process";
 import { tmpdir } from "os";
 import { cleanCache, createDbtProject, createMockClient } from "./helpers";
 import {
@@ -18,7 +19,8 @@ import {
   moveToPendingValidation,
   markMonitorGap,
 } from "../../src/prevent/cache";
-import { McPrevent, MAX_CALL_RECORDS } from "../../src/prevent/index";
+import { McPrevent } from "../../src/prevent/index";
+import { MAX_CALL_RECORDS } from "../../src/prevent/core";
 
 let tmpDir: string;
 
@@ -885,18 +887,67 @@ describe("PreCommitGate (tool.execute.before on bash)", () => {
 
   it("passes through git commit with no staged dbt files", async () => {
     const { hooks } = await getHooks();
-    // Bun.spawn runs `git diff --cached` in tmpDir which has no git repo,
-    // so getStagedModelTables returns [] — no staged files → passes through
+    // tmpDir isn't in a git repository, so nothing is staged and the commit passes
     await hooks["tool.execute.before"]!(
       { tool: "bash", sessionID: "s1", callID: "c1" },
       { args: { command: "git commit -m 'test'" } }
     );
   });
 
+  it("asks before committing a staged model whose assessment ran", async () => {
+    const { projectDir } = createDbtProject(tmpDir, {
+      models: { "orders.sql": "SELECT * FROM {{ ref('raw') }}" },
+    });
+    execFileSync("git", ["init", "-q"], { cwd: projectDir });
+    execFileSync("git", ["add", "models/orders.sql"], { cwd: projectDir });
+    markImpactCheckInjected("s1", "orders");
+    markImpactCheckVerified("s1", "orders");
+    const { hooks } = await getHooks({}, { directory: projectDir, worktree: projectDir });
+    await expect(
+      hooks["tool.execute.before"]!(
+        { tool: "bash", sessionID: "s1", callID: "c1" },
+        { args: { command: "git commit -m 'test'" } }
+      )
+    ).rejects.toThrow("Committing changes to orders");
+  });
+
+  it("lets a retry of the same staged change through", async () => {
+    const { projectDir } = createDbtProject(tmpDir, {
+      models: { "orders.sql": "SELECT * FROM {{ ref('raw') }}" },
+    });
+    execFileSync("git", ["init", "-q"], { cwd: projectDir });
+    execFileSync("git", ["add", "models/orders.sql"], { cwd: projectDir });
+    markImpactCheckVerified("s1", "orders");
+    const { hooks } = await getHooks({}, { directory: projectDir, worktree: projectDir });
+    const commit = () =>
+      hooks["tool.execute.before"]!(
+        { tool: "bash", sessionID: "s1", callID: "c1" },
+        { args: { command: "git commit -m 'test'" } }
+      );
+    await expect(commit()).rejects.toThrow("Committing changes to orders");
+    await commit();
+  });
+
+  it("follows a `cd` from the session directory, where OpenCode runs the command", async () => {
+    const { projectDir } = createDbtProject(tmpDir, {
+      models: { "orders.sql": "SELECT * FROM {{ ref('raw') }}" },
+    });
+    execFileSync("git", ["init", "-q"], { cwd: projectDir });
+    execFileSync("git", ["add", "models/orders.sql"], { cwd: projectDir });
+    markImpactCheckVerified("s1", "orders");
+    const { hooks } = await getHooks({}, { directory: join(projectDir, "models"), worktree: projectDir });
+    await expect(
+      hooks["tool.execute.before"]!(
+        { tool: "bash", sessionID: "s1", callID: "c1" },
+        { args: { command: "cd .. && git commit -m 'test'" } }
+      )
+    ).rejects.toThrow("Committing changes to orders");
+  });
+
   it("passes through git commit when W4 not ran", async () => {
     const { hooks } = await getHooks();
     // Even if there were staged files, no W4 ran → passes through.
-    // getStagedModelTables returns [] here (no git repo in tmpDir).
+    // Nothing is staged here: tmpDir isn't in a git repository.
     await hooks["tool.execute.before"]!(
       { tool: "bash", sessionID: "s1", callID: "c1" },
       { args: { command: "git commit -m 'test'" } }
