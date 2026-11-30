@@ -1121,9 +1121,9 @@ describe("edit, write and multiedit paths", () => {
   }
 
   /**
-   * A session whose directory is `sessionDir`, a worktree one level up and the process cwd
-   * elsewhere, where `relPath` exists only under the session directory. Without the last
-   * check a stray file under cwd or the worktree could make a test pass for the wrong reason.
+   * A session whose directory is `sessionDir`, with the worktree at the temp root and the
+   * process cwd elsewhere, where `relPath` exists under neither cwd nor the worktree.
+   * Without that check a stray file there could make a test pass for the wrong reason.
    */
   async function session(sessionDir: string, relPath: string) {
     expect(process.cwd()).not.toBe(sessionDir);
@@ -1171,8 +1171,10 @@ describe("edit, write and multiedit paths", () => {
     });
   }
 
+  // OpenCode's built-in edit and write take only `filePath`; the plugin also reads these
+  // names, for tools that use them.
   for (const key of ["file_path", "path"]) {
-    it(`resolves a relative path given as ${key}`, async () => {
+    it(`resolves a relative path given as ${key} (argument alias)`, async () => {
       const { projectDir } = createDbtProject(tmpDir, { models: { "rel_orders.sql": MODEL } });
       const hooks = await session(projectDir, "models/rel_orders.sql");
 
@@ -1220,7 +1222,8 @@ describe("edit, write and multiedit paths", () => {
   // OpenCode keeps an absolute edit/write path as given (v1.19.6 tool/edit.ts:80-82,
   // tool/write.ts:41-43), so `link/..` follows the symlink on disk. Normalizing the path
   // first would check a different file.
-  it("checks an absolute path with a symlinked `..` as the filesystem reads it", async () => {
+  // POSIX only: Windows normalizes `link\..` before it opens the path.
+  it.skipIf(process.platform === "win32")("checks an absolute path with a symlinked `..` as the filesystem reads it", async () => {
     const elsewhere = join(tmpDir, "elsewhere");
     mkdirSync(join(elsewhere, "deep"), { recursive: true });
     createDbtProject(elsewhere, { models: { "rel_orders.sql": MODEL } });

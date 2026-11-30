@@ -23,7 +23,7 @@ import {
   getPendingValidationTables,
 } from "../../src/prevent/cache";
 import plugin from "../../src/index";
-import { onAnotherMachine, resolveToolPath } from "../../src/prevent/v2";
+import { mayNameMachine, resolveToolPath } from "../../src/prevent/v2";
 
 const MODEL = "SELECT * FROM {{ ref('raw') }}";
 let tmpDir: string;
@@ -380,17 +380,25 @@ describe("v2 tool path resolution", () => {
   }
 });
 
-describe("files on another machine", () => {
-  const cases: Array<[string, string, boolean]> = [
-    ["win32", "C:\\repo\\x.sql", false],
-    ["win32", "C:/repo/x.sql", false],
-    ["win32", "gpu:/x.sql", true],
-    ["linux", "c:/x.sql", true],
-    ["linux", "/abs/x.sql", false],
+// OpenCode 2.4.1 machine/path.ts: a name of 2-63 lowercase letters, digits or dashes
+// (not "local"), a colon, then a path starting with / or ~ (not //).
+describe("paths that may name another machine", () => {
+  const cases: Array<[string, boolean]> = [
+    ["gpu:/x.sql", true],
+    ["gpu:~/models/x.sql", true],
+    ["gpu-2:/x.sql", true],
+    ["c:/x.sql", false],
+    ["C:\\repo\\x.sql", false],
+    ["C:/repo/x.sql", false],
+    ["GPU:/x.sql", false],
+    ["local:/x.sql", false],
+    ["gpu:work/x.sql", false],
+    ["gpu://host/x.sql", false],
+    ["/abs/x.sql", false],
   ];
-  for (const [platform, path, expected] of cases) {
-    it(`reads ${path} on ${platform} as ${expected ? "another machine's" : "a local"} file`, () => {
-      expect(onAnotherMachine(path, platform)).toBe(expected);
+  for (const [path, expected] of cases) {
+    it(`reads ${path} as ${expected ? "possibly another machine's" : "a local"} path`, () => {
+      expect(mayNameMachine(path)).toBe(expected);
     });
   }
 });
@@ -402,6 +410,16 @@ describe("v2 edit tracking", () => {
     await fake.before(edit);
     await fake.after({ ...edit, status: "completed", result: {} });
     expect(getEditedTables("ses_1")).toEqual([]);
+  });
+
+  // The plugin can't see whether OpenCode's machines feature is on. With it off, a
+  // `name:/path` is a local folder named `name:`, so a local file there is checked.
+  it.skipIf(process.platform === "win32")("checks a machine-style path that names an existing local file", async () => {
+    const fake = await setup();
+    mkdirSync(join(projectDir, "gpu:", "models"), { recursive: true });
+    writeFileSync(join(projectDir, "gpu:", "models", "remote_orders.sql"), "SELECT * FROM {{ ref('raw') }}");
+    const event = toolEvent("edit", { path: "gpu:/models/remote_orders.sql" });
+    await expect(fake.before(event)).rejects.toThrow("remote_orders");
   });
 
   it("tracks a completed edit", async () => {
