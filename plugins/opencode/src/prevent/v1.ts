@@ -11,6 +11,7 @@
  * shared with the v2 entry in ./v2.ts.
  */
 import type { Plugin } from "@opencode-ai/plugin";
+import { isAbsolute, join } from "node:path";
 import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/install-beacon.ts";
 import { parsePatchOps, patchPaths, reportedPaths } from "./apply-patch.ts";
 import { createPrevent, findMarkers, type Markers } from "./core.ts";
@@ -58,15 +59,26 @@ function getFilePath(args: any): string {
 }
 
 /**
- * Files a tool call will touch. apply_patch paths are resolved against the session
- * directory, as OpenCode does; other tools' paths are used as given.
+ * The file an edit or write path names, computed the way OpenCode v1 does it
+ * (tool/edit.ts and tool/write.ts): an absolute path as given, a relative one joined to
+ * the session directory. apply_patch uses path.resolve instead (see patchPaths), and v2
+ * has its own rule (resolveToolPath); both normalize `..` in an absolute path, which on
+ * disk can name a different file when the folder before it is a symlink.
+ */
+function sessionPath(directory: string, filePath: string): string {
+  return isAbsolute(filePath) ? filePath : join(directory, filePath);
+}
+
+/**
+ * Files a tool call will touch, resolved against the session directory as OpenCode
+ * resolves them, not against the OpenCode process's working directory.
  */
 function getAllFilePaths(tool: string, args: any, directory: string): string[] {
   if (tool === "apply_patch") {
     return patchPaths(parsePatchOps(args?.patchText), directory);
   }
   const fp = getFilePath(args);
-  return fp ? [fp] : [];
+  return fp ? [sessionPath(directory, fp)] : [];
 }
 
 /**

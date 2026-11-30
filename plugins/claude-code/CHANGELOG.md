@@ -5,6 +5,12 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Claude Code will
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.1] - 2026-11-30
+
+### Fixed
+
+- OpenCode 1.x: relative `edit`, `write` and `multiedit` paths are resolved against the session directory, as OpenCode resolves them. Before, Prevent resolved them against the OpenCode process's working directory, so when the two differed a relative edit to an existing dbt model could skip the gate, and a model under a custom `model-paths` folder or a path relative to a subfolder (such as a macro edited from inside `macros/`) could go ungated and untracked. Absolute paths are checked as given, as before. OpenCode 2.x already resolved these paths.
+
 ## [1.34.0] - 2026-11-28
 
 ### Added
