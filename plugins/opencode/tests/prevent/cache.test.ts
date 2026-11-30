@@ -19,7 +19,7 @@ import {
   clearEditedTables,
   moveToPendingValidation,
   getPendingValidationTables,
-  getDbtPaths,
+  nearestDbtProject,
 } from "../../src/prevent/cache";
 
 beforeEach(() => cleanCache());
@@ -202,7 +202,7 @@ describe("FilePermissions", () => {
 
 describe("DbtConfigCache", () => {
   it("returns defaults when no dbt_project.yml", () => {
-    const paths = getDbtPaths("/nonexistent/models/foo.sql");
+    const paths = nearestDbtProject("/nonexistent/models/foo.sql").paths;
     expect(paths["model-paths"]).toEqual(["models"]);
     expect(paths["macro-paths"]).toEqual(["macros"]);
     expect(paths["snapshot-paths"]).toEqual(["snapshots"]);
@@ -216,7 +216,7 @@ describe("DbtConfigCache", () => {
       dbtProjectYml: "name: test\nmodel-paths: ['transformations']\n",
       models: { "placeholder.sql": "SELECT 1" },
     });
-    const paths = getDbtPaths(join(projectDir, "transformations", "foo.sql"));
+    const paths = nearestDbtProject(join(projectDir, "transformations", "foo.sql")).paths;
     expect(paths["model-paths"]).toEqual(["transformations"]);
   });
 
@@ -226,7 +226,7 @@ describe("DbtConfigCache", () => {
       dbtProjectYml: "name: test\nmodel-paths:\n  - custom_models\n  - more_models\n",
       models: { "placeholder.sql": "SELECT 1" },
     });
-    const paths = getDbtPaths(join(projectDir, "custom_models", "foo.sql"));
+    const paths = nearestDbtProject(join(projectDir, "custom_models", "foo.sql")).paths;
     expect(paths["model-paths"]).toEqual(["custom_models", "more_models"]);
   });
 
@@ -239,7 +239,7 @@ describe("DbtConfigCache", () => {
     const filePath = join(projectDir, "models", "foo.sql");
 
     // First call caches
-    let paths = getDbtPaths(filePath);
+    let paths = nearestDbtProject(filePath).paths;
     expect(paths["model-paths"]).toEqual(["models"]);
 
     // Update dbt_project.yml
@@ -252,7 +252,7 @@ describe("DbtConfigCache", () => {
     utimesSync(join(projectDir, "dbt_project.yml"), later, later);
 
     // Second call should pick up the change
-    paths = getDbtPaths(filePath);
+    paths = nearestDbtProject(filePath).paths;
     expect(paths["model-paths"]).toEqual(["new_models"]);
   });
 });

@@ -2,14 +2,14 @@
  * dbt SQL file detection. Reads dbt_project.yml paths (cached) instead of
  * hardcoding folder names.
  *
- * Port of plugins/claude-code/prevent/hooks/lib/detect.py
+ * Port of plugins/shared/prevent/lib/detect.py
  */
 import { readFileSync, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "fs";
-import { basename, extname, dirname, join, resolve, sep } from "path";
+import { basename, extname, dirname, join, relative, resolve, sep } from "path";
 import {
   findDbtProjectYmls,
-  getDbtPaths,
   getDbtProjectPaths,
+  nearestDbtProject,
   type DbtPaths,
 } from "./cache.ts";
 
@@ -51,14 +51,24 @@ function pathParts(path: string): string[] {
 }
 
 /**
- * The rule on main: the nearest project's folder names, anywhere in the path.
- * Seed and analysis names match exactly and the others ignore case, so a
- * difference in case only adds gating. Without a dbt_project.yml the default
- * names apply.
+ * The folders of path below its nearest dbt project, and that project's paths.
+ * A folder above the project says nothing about the file: a checkout under
+ * `~/analyses/` or `~/models/` is not a seed or model folder. Without a
+ * dbt_project.yml every folder in path counts, against the default names.
+ */
+function nearestProject(path: string): { parts: string[]; paths: DbtPaths } {
+  const { dir, paths } = nearestDbtProject(path);
+  if (dir === null) return { parts: pathParts(path), paths };
+  return { parts: pathParts(relative(dir, resolve(path))), paths };
+}
+
+/**
+ * The folder-name rule: the nearest project's folder names, in the part of the
+ * path below that project. Seed and analysis names match exactly and the
+ * others ignore case, so a difference in case only adds gating.
  */
 function byFolderNames(path: string, keys: string[]): boolean {
-  const paths = getDbtPaths(path);
-  const parts = pathParts(path);
+  const { parts, paths } = nearestProject(path);
   const excluded = folderNames(paths, EXCLUDED_KEYS);
   if (parts.some((p) => excluded.has(p))) return false;
   return inDirs(parts, folderNames(paths, keys));
@@ -176,6 +186,8 @@ function spellings(filePath: string): string[] {
 interface Project {
   dir: string;
   paths: DbtPaths;
+  /** Whether this is the file's nearest project. */
+  nearest: boolean;
 }
 
 /**
@@ -184,9 +196,10 @@ interface Project {
  */
 function projects(path: string): Project[] {
   const found: Project[] = [];
-  for (const yml of findDbtProjectYmls(path)) {
+  const ymls = findDbtProjectYmls(path);
+  for (const yml of ymls) {
     try {
-      found.push({ dir: dirname(yml), paths: getDbtProjectPaths(yml) });
+      found.push({ dir: dirname(yml), paths: getDbtProjectPaths(yml), nearest: yml === ymls[0] });
     } catch {
       // skip this project
     }
@@ -223,18 +236,21 @@ function inside(path: string, rootList: string[], ignoreCase: boolean): boolean 
 
 /**
  * True if path is inside one of the project's folders under keys (any case)
- * and not inside one of its seed or analysis folders (exact case).
+ * and, when the project is the file's nearest, not inside one of its seed or
+ * analysis folders (exact case). An outer project's seed or analysis folder
+ * doesn't exclude a file inside a nested project: dbt reads seed and model
+ * folders separately, so it still builds the outer project's model there, and
+ * the folder-name rule takes exclusions from the nearest project alone.
  */
 function projectHolds(path: string, project: Project, keys: string[]): boolean {
-  if (inside(path, roots(project, EXCLUDED_KEYS), false)) return false;
+  if (project.nearest && inside(path, roots(project, EXCLUDED_KEYS), false)) return false;
   return inside(path, roots(project, keys), true);
 }
 
 /**
- * True if main's folder-name rule or any project above the file counts it
- * under keys. Gating is never narrower than main's rule; the exact check adds
- * the files that rule misses (a project inside another one's model folder, a
- * seeds or Macros folder above a project, multi-segment configured paths).
+ * True if the folder-name rule or any project above the file counts it under
+ * keys. The exact check adds the files the name rule misses (a project inside
+ * another one's model folder, multi-segment configured paths).
  */
 function counts(filePath: string, keys: string[]): boolean {
   // The written path first, before anything that resolves symlinks.
@@ -252,6 +268,22 @@ function counts(filePath: string, keys: string[]): boolean {
 }
 
 /**
+ * The lower-cased extension of filePath, or of its target when filePath is a
+ * symlink without a dbt extension: editing `links/orders`, a link to
+ * `models/orders.sql`, edits the model.
+ */
+function extension(filePath: string): string {
+  const ext = extname(filePath).toLowerCase();
+  if ([".sql", ".yml", ".yaml"].includes(ext)) return ext;
+  try {
+    if (!lstatSync(filePath).isSymbolicLink()) return ext;
+  } catch {
+    return ext;
+  }
+  return extname(realpathOr(filePath, filePath)).toLowerCase();
+}
+
+/**
  * Check if filePath is a dbt SQL file that could affect data.
  *
  * Gates any .sql file in a dbt project (models, macros, snapshots) since
@@ -259,7 +291,7 @@ function counts(filePath: string, keys: string[]): boolean {
  * greater blast radius than a single model change.
  */
 export function isDbtModel(filePath: string, content?: string): boolean {
-  if (extname(filePath).toLowerCase() !== ".sql") return false;
+  if (extension(filePath) !== ".sql") return false;
 
   if (!counts(filePath, GATED_KEYS)) return false;
 
@@ -293,33 +325,44 @@ export function isDbtModel(filePath: string, content?: string): boolean {
  * Used by post-edit tracking, but not for pre-edit gating.
  */
 export function isDbtSchemaFile(filePath: string): boolean {
-  const ext = extname(filePath).toLowerCase();
+  const ext = extension(filePath);
   if (ext !== ".yml" && ext !== ".yaml") return false;
 
   return counts(filePath, MODEL_KEYS);
 }
 
 /**
- * Check if filePath should be named as a macro. Main's rule names it first: a
- * folder in the written path named exactly (same case) like one of the nearest
- * project's macro folders. The exact check can only veto that, never add a macro name main
- * wouldn't give, so a model never drops out of the commit-time table list.
- * When some project's configured model, macro, or snapshot folder holds the
- * file, it stays a macro only if a macro folder holds it and no model or
- * snapshot folder of any project does: dbt builds models/macros/x.sql as a model.
+ * Check if filePath should be named as a macro. It needs a folder named
+ * exactly (same case) like one of the nearest project's macro folders, in the
+ * path as written or with symlinks resolved. When some project's configured
+ * model, macro, or snapshot folder holds the file, those folders decide: it is
+ * a macro only if a macro folder holds it and no model or snapshot folder of
+ * any project does, since dbt builds models/macros/x.sql as a model. Otherwise
+ * only a folder below the nearest project counts, as in gating. For an
+ * absolute path with no symlinks, every macro name it gives the older rule
+ * (the same folder names anywhere in the written path) gave too, so a model
+ * never drops out of the commit-time table list.
  */
 export function isMacroFile(filePath: string): boolean {
-  const macroNames = folderNames(getDbtPaths(filePath), MACRO_KEYS);
-  if (!pathParts(filePath).some((p) => macroNames.has(p))) return false;
+  const all = spellings(filePath);
+  let below = false;
+  let anywhere = false;
+  for (const path of all) {
+    const { parts, paths } = nearestProject(path);
+    const macroNames = folderNames(paths, MACRO_KEYS);
+    below ||= parts.some((p) => macroNames.has(p));
+    anywhere ||= pathParts(path).some((p) => macroNames.has(p));
+  }
+  if (!anywhere) return false;
   const held = new Set<string>();
-  for (const path of spellings(filePath)) {
+  for (const path of all) {
     for (const project of projects(path)) {
       for (const key of GATED_KEYS) {
         if (inside(path, roots(project, [key]), true)) held.add(key);
       }
     }
   }
-  if (held.size === 0) return true;
+  if (held.size === 0) return below;
   return (
     held.has("macro-paths") &&
     !held.has("model-paths") &&
