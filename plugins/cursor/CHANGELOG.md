@@ -5,6 +5,12 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Cursor will be d
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.2] - 2026-11-30
+
+### Fixed
+
+- Prevent: dbt folder names now count only in the part of a file's path below its nearest `dbt_project.yml`, in every editor. Before, a folder above the project could change a file's result. A project checked out under a folder named `models` (or `macros`, `snapshots`) had plain SQL outside its dbt folders gated as a model. Under a folder named `macros`, a model could also be named as a macro. A file with no `dbt_project.yml` above it is still checked against every folder in its path. One layout is no longer gated: a file whose nearest `dbt_project.yml` sits inside a folder that a project outside the file's parent folders reaches with a `../` model path. Prevent only reads the `dbt_project.yml` files in the folders above a file, so it can't see that project.
+
 ## [1.34.1] - 2026-11-30
 
 ### Fixed

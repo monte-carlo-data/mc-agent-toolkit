@@ -470,12 +470,22 @@ function parseDbtProjectPaths(projectYmlPath: string): Partial<DbtPaths> {
  * when there is none, it isn't a regular file, or it can't be read.
  */
 export function getDbtPaths(filePath: string): DbtPaths {
+  return nearestDbtProject(filePath).paths;
+}
+
+/**
+ * The folder of the nearest project containing filePath (null when there is
+ * none) and its dbt paths, with defaults as getDbtPaths gives them.
+ */
+export function nearestDbtProject(filePath: string): { dir: string | null; paths: DbtPaths } {
   const nearest = findNearestDbtProjectEntry(filePath);
-  if (nearest === null || !isRegularFile(nearest)) return { ...DBT_DEFAULT_PATHS };
+  if (nearest === null) return { dir: null, paths: { ...DBT_DEFAULT_PATHS } };
+  const dir = dirname(nearest);
+  if (!isRegularFile(nearest)) return { dir, paths: { ...DBT_DEFAULT_PATHS } };
   try {
-    return getDbtProjectPaths(nearest);
+    return { dir, paths: getDbtProjectPaths(nearest) };
   } catch {
-    return { ...DBT_DEFAULT_PATHS };
+    return { dir, paths: { ...DBT_DEFAULT_PATHS } };
   }
 }
 

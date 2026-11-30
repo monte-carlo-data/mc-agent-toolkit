@@ -5,11 +5,11 @@
  * Port of plugins/claude-code/prevent/hooks/lib/detect.py
  */
 import { readFileSync, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "fs";
-import { basename, extname, dirname, join, resolve, sep } from "path";
+import { basename, extname, dirname, join, relative, resolve, sep } from "path";
 import {
   findDbtProjectYmls,
-  getDbtPaths,
   getDbtProjectPaths,
+  nearestDbtProject,
   type DbtPaths,
 } from "./cache.ts";
 
@@ -51,14 +51,24 @@ function pathParts(path: string): string[] {
 }
 
 /**
- * The rule on main: the nearest project's folder names, anywhere in the path.
- * Seed and analysis names match exactly and the others ignore case, so a
- * difference in case only adds gating. Without a dbt_project.yml the default
- * names apply.
+ * The folders of path below its nearest dbt project, and that project's paths.
+ * A folder above the project says nothing about the file: a checkout under
+ * `~/analyses/` or `~/models/` is not a seed or model folder. Without a
+ * dbt_project.yml every folder in path counts, against the default names.
+ */
+function nearestProject(path: string): { parts: string[]; paths: DbtPaths } {
+  const { dir, paths } = nearestDbtProject(path);
+  if (dir === null) return { parts: pathParts(path), paths };
+  return { parts: pathParts(relative(dir, resolve(path))), paths };
+}
+
+/**
+ * The folder-name rule: the nearest project's folder names, in the part of the
+ * path below that project. Seed and analysis names match exactly and the
+ * others ignore case, so a difference in case only adds gating.
  */
 function byFolderNames(path: string, keys: string[]): boolean {
-  const paths = getDbtPaths(path);
-  const parts = pathParts(path);
+  const { parts, paths } = nearestProject(path);
   const excluded = folderNames(paths, EXCLUDED_KEYS);
   if (parts.some((p) => excluded.has(p))) return false;
   return inDirs(parts, folderNames(paths, keys));
@@ -231,10 +241,9 @@ function projectHolds(path: string, project: Project, keys: string[]): boolean {
 }
 
 /**
- * True if main's folder-name rule or any project above the file counts it
- * under keys. Gating is never narrower than main's rule; the exact check adds
- * the files that rule misses (a project inside another one's model folder, a
- * seeds or Macros folder above a project, multi-segment configured paths).
+ * True if the folder-name rule or any project above the file counts it under
+ * keys. The exact check adds the files the name rule misses (a project inside
+ * another one's model folder, multi-segment configured paths).
  */
 function counts(filePath: string, keys: string[]): boolean {
   // The written path first, before anything that resolves symlinks.
@@ -300,17 +309,19 @@ export function isDbtSchemaFile(filePath: string): boolean {
 }
 
 /**
- * Check if filePath should be named as a macro. Main's rule names it first: a
- * folder in the written path named exactly (same case) like one of the nearest
- * project's macro folders. The exact check can only veto that, never add a macro name main
- * wouldn't give, so a model never drops out of the commit-time table list.
+ * Check if filePath should be named as a macro. The folder-name rule names it
+ * first: a folder of the written path below its nearest project named exactly
+ * (same case) like one of that project's macro folders. The exact check can
+ * only veto that, never add a macro name, so a model never drops out of the
+ * commit-time table list.
  * When some project's configured model, macro, or snapshot folder holds the
  * file, it stays a macro only if a macro folder holds it and no model or
  * snapshot folder of any project does: dbt builds models/macros/x.sql as a model.
  */
 export function isMacroFile(filePath: string): boolean {
-  const macroNames = folderNames(getDbtPaths(filePath), MACRO_KEYS);
-  if (!pathParts(filePath).some((p) => macroNames.has(p))) return false;
+  const { parts, paths } = nearestProject(filePath);
+  const macroNames = folderNames(paths, MACRO_KEYS);
+  if (!parts.some((p) => macroNames.has(p))) return false;
   const held = new Set<string>();
   for (const path of spellings(filePath)) {
     for (const project of projects(path)) {

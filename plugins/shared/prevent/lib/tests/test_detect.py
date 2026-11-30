@@ -196,12 +196,42 @@ class TestFoldersAboveTheProject:
         assert is_dbt_model(str(project / "models" / "orders.sql")) is True
         assert is_dbt_schema_file(str(project / "models" / "schema.yml")) is True
 
-    def test_models_ancestor_still_gates_other_folders_as_on_main(self, tmp_path):
-        """Gating is never narrower than main, which matches folder names anywhere in the
-        path against the nearest project's settings; that costs at most an extra assessment."""
+    def test_models_ancestor_does_not_gate_other_folders(self, tmp_path):
         project = _project_under(tmp_path, "models")
-        assert is_dbt_model(str(project / "scripts" / "x.sql")) is True
-        assert is_dbt_schema_file(str(project / "scripts" / "x.yml")) is True
+        assert is_dbt_model(str(project / "scripts" / "x.sql")) is False
+        assert is_dbt_schema_file(str(project / "scripts" / "x.yml")) is False
+        assert is_dbt_model(str(project / "models" / "orders.sql")) is True
+
+    @pytest.mark.parametrize("ancestor", ["macros", "snapshots", "Models"])
+    def test_other_gated_ancestors_do_not_gate_other_folders(self, tmp_path, ancestor):
+        project = _project_under(tmp_path, ancestor)
+        assert is_dbt_model(str(project / "scripts" / "x.sql")) is False
+
+    def test_existing_model_under_an_analyses_checkout(self, tmp_path):
+        """The ticket's case: /home/u/analyses/proj/models/orders.sql, on disk."""
+        project = _project_under(tmp_path, "home", "analyses")
+        path = _write(project / "models" / "orders.sql")
+        assert is_dbt_model(path) is True
+        assert extract_table_name(path) == "orders"
+
+    def test_existing_sql_under_a_models_checkout(self, tmp_path):
+        """The ticket's case: dbt-looking SQL outside the project's dbt folders."""
+        project = _project_under(tmp_path, "home", "models")
+        assert is_dbt_model(_write(project / "scripts" / "adhoc.sql")) is False
+        assert is_dbt_model(_write(project / "seeds" / "x.sql")) is False
+
+    def test_macros_ancestor_does_not_name_a_model_no_configured_folder_holds(self, tmp_path):
+        """Gated by its folder name below the project only, so no exact check vetoes the name."""
+        project = _project_under(tmp_path, "macros")
+        (project / "dbt_project.yml").write_text("model-paths: ['transformations']\n")
+        path = str(project / "lib" / "transformations" / "x.sql")
+        assert is_dbt_model(path) is True
+        assert is_macro_file(path) is False
+        assert extract_table_name(path) == "x"
+
+    def test_without_a_project_every_folder_counts(self, tmp_path):
+        assert is_dbt_model(str(tmp_path / "models" / "scripts" / "x.sql")) is True
+        assert is_dbt_model(str(tmp_path / "analyses" / "models" / "x.sql")) is False
 
     def test_folders_below_the_project_still_count(self, tmp_path):
         project = _project_under(tmp_path, "models")
@@ -237,9 +267,52 @@ def _project(folder, yml="name: p\n"):
     return folder
 
 
+class TestLinkedPaths:
+    """A link is classified by where it leads, in every editor: each one calls this module."""
+
+    def test_workspace_folder_linked_to_the_model_folder(self, tmp_path):
+        project = _project(tmp_path / "p")
+        _write(project / "models" / "orders.sql")
+        os.symlink(project / "models", project / "work")
+        path = str(project / "work" / "orders.sql")
+        assert is_dbt_model(path) is True
+        assert is_dbt_schema_file(str(project / "work" / "schema.yml")) is True
+        assert extract_table_name(path) == "orders"
+
+    def test_new_file_in_a_workspace_folder_linked_to_the_model_folder(self, tmp_path):
+        project = _project(tmp_path / "p")
+        (project / "models").mkdir()
+        os.symlink(project / "models", project / "work")
+        assert is_dbt_model(str(project / "work" / "new.sql")) is True
+
+    def test_file_linked_to_a_model(self, tmp_path):
+        project = _project(tmp_path / "p")
+        _write(project / "models" / "orders.sql")
+        (project / "notes").mkdir()
+        os.symlink(project / "models" / "orders.sql", project / "notes" / "orders.sql")
+        path = str(project / "notes" / "orders.sql")
+        assert is_dbt_model(path) is True
+        assert extract_table_name(path) == "orders"
+
+    def test_model_folder_linked_from_under_an_analyses_checkout(self, tmp_path):
+        """The link's target, not the folder it sits in, decides."""
+        project = _project_under(tmp_path, "analyses")
+        _write(project / "models" / "orders.sql")
+        (tmp_path / "links").mkdir()
+        os.symlink(project / "models", tmp_path / "links" / "m")
+        assert is_dbt_model(str(tmp_path / "links" / "m" / "orders.sql")) is True
+
+    def test_file_linked_to_a_seed_is_not_gated(self, tmp_path):
+        project = _project(tmp_path / "p")
+        _write(project / "seeds" / "x.sql")
+        (project / "notes").mkdir()
+        os.symlink(project / "seeds" / "x.sql", project / "notes" / "x.sql")
+        assert is_dbt_model(str(project / "notes" / "x.sql")) is False
+
+
 class TestNestedProjects:
-    """Gating is main's rule (nearest project's folder names anywhere in the path) united
-    with an exact check against every project above the file: the file sits inside one of
+    """Gating is the folder-name rule (nearest project's folder names, below that project)
+    united with an exact check against every project above the file: the file sits inside one of
     that project's configured model/macro/snapshot folders and not inside one of its seed
     or analysis folders. Names come from the exact check when any project contains the file."""
 
@@ -292,10 +365,11 @@ class TestNestedProjects:
         assert is_dbt_model(path) is True
         assert is_dbt_schema_file(str(outer / "models" / "staging" / "schema.yml")) is True
 
-    def test_models_folder_between_projects_gates_as_on_main(self, tmp_path):
+    def test_models_folder_between_projects_does_not_gate_inner_folders(self, tmp_path):
+        """Only the folders below the nearest project carry its folder names."""
         outer = _project(tmp_path / "outer", "model-paths: ['transformations']\n")
         inner = _project(outer / "models" / "inner")
-        assert is_dbt_model(_write(inner / "scripts" / "x.sql")) is True
+        assert is_dbt_model(_write(inner / "scripts" / "x.sql")) is False
         assert is_dbt_model(_write(inner / "models" / "y.sql")) is True
 
     def test_macro_of_inner_project_only_is_named_as_macro(self, tmp_path):
@@ -321,7 +395,7 @@ class TestNestedProjects:
 
 
 class TestConfiguredPaths:
-    """Fixtures from review, each built by dbt; main gates every one."""
+    """Fixtures from review, each built by dbt."""
 
     def test_exclusion_sharing_a_basename_with_an_unrelated_folder(self, tmp_path):
         outer = _project(
@@ -339,12 +413,16 @@ class TestConfiguredPaths:
         assert is_dbt_model(path) is True
         assert is_dbt_schema_file(str(x / "staging" / "schema.yml")) is True
 
-    def test_project_outside_the_files_ancestry(self, tmp_path):
+    def test_project_outside_the_files_ancestry_is_not_seen(self, tmp_path):
+        """dbt in build/ builds models/nested/orders.sql, but no project above the file
+        claims it and its nearest project has no folder named like a model folder, so it
+        is not gated. Only a stray dbt_project.yml inside a folder another project
+        reaches through '../' produces this layout."""
         _project(tmp_path / "build", "model-paths: ['../models']\n")
         nested = _project(tmp_path / "models" / "nested", "name: other\n")
         path = _write(nested / "orders.sql")
-        assert is_dbt_model(path) is True
-        assert is_dbt_schema_file(str(nested / "schema.yml")) is True
+        assert is_dbt_model(path) is False
+        assert is_dbt_schema_file(str(nested / "schema.yml")) is False
 
     def test_project_outside_the_files_ancestry_beside_a_directory_named_dbt_project_yml(self, tmp_path):
         _project(tmp_path / "build", "model-paths: ['../models']\n")
@@ -784,8 +862,7 @@ class TestParserMatchesMain:
         import subprocess
         from lib.protocol import _get_committed_model_tables
 
-        repo = tmp_path / "repo"
-        _project(repo / "build", "model-paths: ['../models']\n")
+        repo = _project(tmp_path / "repo")
         nested = _project(repo / "models" / "nested", "macro-paths: ['udfs']\n" + _hidden("macro-paths: ['macros']"))
         _write(repo / "models" / "raw.sql", "select 1 as id")
         path = _write(nested / "macros" / "orders.sql", "select * from {{ ref('raw') }}")

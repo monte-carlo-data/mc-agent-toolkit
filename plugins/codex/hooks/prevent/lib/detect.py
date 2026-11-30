@@ -1,7 +1,7 @@
 """dbt SQL file detection. Reads dbt_project.yml paths (cached) instead of hardcoding folder names."""
 import os
 
-from lib.cache import find_dbt_project_ymls, get_dbt_paths, get_dbt_project_paths
+from lib.cache import DBT_DEFAULT_PATHS, find_dbt_project_ymls, get_dbt_project_paths
 
 REF_PATTERNS = ["{{ ref(", "{{ source("]
 DBT_BLOCK_PATTERNS = ["{% macro", "{% snapshot"]
@@ -31,14 +31,33 @@ def _parts(path: str) -> list[str]:
     return path.replace("\\", "/").split("/")
 
 
+def _nearest_project(path: str) -> tuple[list[str], dict]:
+    """The folders of path below its nearest dbt project, and that project's paths.
+
+    A folder above the project says nothing about the file: a checkout under
+    `~/analyses/` or `~/models/` is not a seed or model folder. Without a
+    dbt_project.yml every folder in path counts, against the default names; with one
+    that can't be read, the folders below it count, against the default names.
+    """
+    ymls = find_dbt_project_ymls(path)
+    if not ymls:
+        return _parts(path), dict(DBT_DEFAULT_PATHS)
+    below = os.path.relpath(os.path.abspath(path), os.path.dirname(ymls[0]))
+    try:
+        paths = get_dbt_project_paths(ymls[0])
+    except OSError:
+        paths = dict(DBT_DEFAULT_PATHS)
+    return _parts(below), paths
+
+
 def _by_folder_names(path: str, keys) -> bool:
-    """The rule on main: the nearest project's folder names, anywhere in the path.
+    """The folder-name rule: the nearest project's folder names, in the part of the path
+    below that project.
 
     Seed and analysis names match exactly and the others ignore case, so a difference in
-    case only adds gating. Without a dbt_project.yml the default names apply.
+    case only adds gating.
     """
-    paths = get_dbt_paths(path)
-    parts = _parts(path)
+    parts, paths = _nearest_project(path)
     if set(parts) & _folder_names(paths, EXCLUDED_KEYS):
         return False
     return _in_dirs(parts, _folder_names(paths, keys))
@@ -107,11 +126,10 @@ def _project_holds(path: str, project_dir: str, paths: dict, keys) -> bool:
 
 
 def _counts(file_path: str, keys) -> bool:
-    """True if main's folder-name rule or any project above the file counts it under keys.
+    """True if the folder-name rule or any project above the file counts it under keys.
 
-    Gating is never narrower than main's rule. The exact check adds the files that rule
-    misses: a project inside another one's model folder, a seeds or Macros folder above a
-    project, configured paths with several segments.
+    The exact check adds the files the name rule misses: a project inside another one's
+    model folder, configured paths with several segments.
     """
     # The written path first, before anything that resolves symlinks.
     if _by_folder_names(file_path, keys):
@@ -166,9 +184,9 @@ def is_dbt_model(file_path: str, content: str | None = None) -> bool:
     Rules:
     - Extension is .sql
     - Counted by either rule, for the path as written or with symlinks resolved:
-      - main's: a folder in the path is named like one of the nearest project's
-        model, macro, or snapshot folders (any case) and none like its seed or
-        analysis folders (exact)
+      - folder names: a folder of the path below the nearest dbt_project.yml (every
+        folder when there is none) is named like one of that project's model, macro,
+        or snapshot folders (any case) and none like its seed or analysis folders (exact)
       - exact: some dbt_project.yml above the file configures a model, macro, or
         snapshot folder holding it (any case), and no seed or analysis folder of
         that same project holds it (exact)
@@ -214,14 +232,15 @@ def is_dbt_schema_file(file_path: str) -> bool:
 def is_macro_file(file_path: str) -> bool:
     """Check if file_path should be named as a macro.
 
-    Main's rule names it first: a folder in the written path named exactly (same case)
-    like one of the nearest project's macro folders. The exact check can only veto
-    that, never add a macro name main wouldn't give, so a model never drops out of the
+    The folder-name rule names it first: a folder of the written path below its nearest
+    project named exactly (same case) like one of that project's macro folders. The exact
+    check can only veto that, never add a macro name, so a model never drops out of the
     commit-time table list. When some project's configured model, macro, or snapshot folder holds the
     file, it stays a macro only if a macro folder holds it and no model or snapshot
     folder of any project does: dbt builds models/macros/x.sql as a model.
     """
-    if not set(_parts(file_path)) & _folder_names(get_dbt_paths(file_path), MACRO_KEYS):
+    parts, paths = _nearest_project(file_path)
+    if not set(parts) & _folder_names(paths, MACRO_KEYS):
         return False
     held = set()
     for path in _spellings(file_path):
