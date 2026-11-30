@@ -3,7 +3,7 @@
  * test_pre_commit_hook.py, test_turn_end_hook.py
  */
 import { describe, it, expect, beforeEach, afterEach, mock } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, unlinkSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, unlinkSync, existsSync, symlinkSync } from "fs";
 import { join } from "path";
 import { execFileSync } from "child_process";
 import { tmpdir } from "os";
@@ -1095,5 +1095,144 @@ describe("ErrorResilience", () => {
 
     // Should not throw even though SDK fails
     await hooks.event!({ event: { type: "session.idle", properties: { sessionID: "s1" } } as any });
+  });
+});
+
+describe("edit, write and multiedit paths", () => {
+  const MODEL = "SELECT * FROM {{ ref('raw') }}";
+  const MACRO = "{% macro rel_util() %}1{% endmacro %}";
+  const PLAIN = "SELECT 1";
+  const TOOLS = ["edit", "write", "multiedit"];
+
+  function verify(table: string) {
+    markImpactCheckInjected("s1", table);
+    markImpactCheckVerified("s1", table);
+  }
+
+  async function before(hooks: any, tool: string, args: any, callID = "c1") {
+    await hooks["tool.execute.before"]!({ tool, sessionID: "s1", callID }, { args });
+  }
+
+  async function after(hooks: any, tool: string, args: any, callID = "c1") {
+    await hooks["tool.execute.after"]!(
+      { tool, sessionID: "s1", callID, args },
+      { title: "", output: "", metadata: {} }
+    );
+  }
+
+  /**
+   * A session whose directory is `sessionDir`, with the worktree at the temp root and the
+   * process cwd elsewhere, where `relPath` exists under neither cwd nor the worktree.
+   * Without that check a stray file there could make a test pass for the wrong reason.
+   */
+  async function session(sessionDir: string, relPath: string) {
+    expect(process.cwd()).not.toBe(sessionDir);
+    expect(existsSync(relPath)).toBe(false);
+    expect(existsSync(join(tmpDir, relPath))).toBe(false);
+    return (await getHooks({}, { directory: sessionDir, worktree: tmpDir })).hooks;
+  }
+
+  for (const tool of TOOLS) {
+    it(`${tool}: gates a relative path to an existing model`, async () => {
+      const { projectDir } = createDbtProject(tmpDir, { models: { "rel_orders.sql": MODEL } });
+      const hooks = await session(projectDir, "models/rel_orders.sql");
+
+      await expect(before(hooks, tool, { filePath: "models/rel_orders.sql" })).rejects.toThrow(
+        "for rel_orders before editing"
+      );
+    });
+
+    it(`${tool}: gates and tracks a relative path under a custom model-paths folder`, async () => {
+      const { projectDir } = createDbtProject(tmpDir, {
+        dbtProjectYml: "name: test\nmodel-paths: ['transform']\n",
+      });
+      mkdirSync(join(projectDir, "transform"));
+      writeFileSync(join(projectDir, "transform/rel_orders.sql"), MODEL);
+      const hooks = await session(projectDir, "transform/rel_orders.sql");
+      const args = { filePath: "transform/rel_orders.sql" };
+
+      await expect(before(hooks, tool, args)).rejects.toThrow("for rel_orders before editing");
+      verify("rel_orders");
+      await before(hooks, tool, args);
+      await after(hooks, tool, args);
+      expect(getEditedTables("s1")).toEqual(["rel_orders"]);
+    });
+
+    it(`${tool}: gates and tracks a macro path relative to a session inside macros/`, async () => {
+      const { projectDir } = createDbtProject(tmpDir, { macros: { "rel_util.sql": MACRO } });
+      const hooks = await session(join(projectDir, "macros"), "rel_util.sql");
+      const args = { filePath: "rel_util.sql" };
+
+      await expect(before(hooks, tool, args)).rejects.toThrow("this macro (rel_util)");
+      verify("macro:rel_util");
+      await before(hooks, tool, args);
+      await after(hooks, tool, args);
+      expect(getEditedTables("s1")).toEqual(["macro:rel_util"]);
+    });
+  }
+
+  // OpenCode's built-in edit and write take only `filePath`; the plugin also reads these
+  // names, for tools that use them.
+  for (const key of ["file_path", "path"]) {
+    it(`resolves a relative path given as ${key} (argument alias)`, async () => {
+      const { projectDir } = createDbtProject(tmpDir, { models: { "rel_orders.sql": MODEL } });
+      const hooks = await session(projectDir, "models/rel_orders.sql");
+
+      await expect(before(hooks, "edit", { [key]: "models/rel_orders.sql" })).rejects.toThrow(
+        "for rel_orders before editing"
+      );
+    });
+  }
+
+  it("tracks a schema file relative to a session inside models/", async () => {
+    const { projectDir } = createDbtProject(tmpDir, { models: { "rel_schema.yml": "version: 2\n" } });
+    const hooks = await session(join(projectDir, "models"), "rel_schema.yml");
+
+    await after(hooks, "edit", { filePath: "rel_schema.yml" });
+    expect(getEditedTables("s1")).toEqual(["rel_schema"]);
+  });
+
+  it("lets a relative write of a new model through and tracks it once written", async () => {
+    const { projectDir } = createDbtProject(tmpDir, { models: { "other.sql": MODEL } });
+    const hooks = await session(projectDir, "models/rel_new.sql");
+    const args = { filePath: "models/rel_new.sql", content: MODEL };
+
+    await expect(before(hooks, "write", args)).resolves.toBeUndefined();
+    expect(getImpactCheckState("s1", "rel_new")).toBeNull();
+    writeFileSync(join(projectDir, "models/rel_new.sql"), MODEL);
+    await after(hooks, "write", args);
+
+    expect(getEditedTables("s1")).toEqual(["rel_new"]);
+  });
+
+  it("tracks the original model after a relative write replaces it with plain SQL", async () => {
+    const { projectDir } = createDbtProject(tmpDir, { models: { "rel_orders.sql": MODEL } });
+    const hooks = await session(projectDir, "models/rel_orders.sql");
+    const args = { filePath: "models/rel_orders.sql", content: PLAIN };
+
+    await expect(before(hooks, "write", args, "c1")).rejects.toThrow("for rel_orders before editing");
+    verify("rel_orders");
+    await before(hooks, "write", args, "c2");
+    writeFileSync(join(projectDir, "models/rel_orders.sql"), PLAIN);
+    await after(hooks, "write", args, "c2");
+
+    expect(getEditedTables("s1")).toEqual(["rel_orders"]);
+  });
+
+  // OpenCode keeps an absolute edit/write path as given (v1.19.6 tool/edit.ts:80-82,
+  // tool/write.ts:41-43), so `link/..` follows the symlink on disk. Normalizing the path
+  // first would check a different file.
+  // POSIX only: Windows normalizes `link\..` before it opens the path.
+  it.skipIf(process.platform === "win32")("checks an absolute path with a symlinked `..` as the filesystem reads it", async () => {
+    const elsewhere = join(tmpDir, "elsewhere");
+    mkdirSync(join(elsewhere, "deep"), { recursive: true });
+    createDbtProject(elsewhere, { models: { "rel_orders.sql": MODEL } });
+    symlinkSync(join(elsewhere, "deep"), join(tmpDir, "link"));
+    // Built by hand: path.join would normalize `link/..` away.
+    const filePath = `${tmpDir}/link/../project/models/rel_orders.sql`;
+    expect(existsSync(join(tmpDir, "project", "models", "rel_orders.sql"))).toBe(false);
+    const { hooks } = await getHooks({}, { directory: tmpDir, worktree: tmpDir });
+
+    await expect(before(hooks, "edit", { filePath })).rejects.toThrow("for rel_orders before editing");
   });
 });

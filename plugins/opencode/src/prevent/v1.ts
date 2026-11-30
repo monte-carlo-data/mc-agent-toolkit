@@ -11,12 +11,17 @@
  * shared with the v2 entry in ./v2.ts.
  */
 import type { Plugin } from "@opencode-ai/plugin";
+import { isAbsolute, join, posix, win32 } from "node:path";
 import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/install-beacon.ts";
 import { parsePatchOps, patchPaths, reportedPaths } from "./apply-patch.ts";
 import { createPrevent, findMarkers, type Markers } from "./core.ts";
-import { resolveToolPath } from "./v2.ts";
+import { windowsShellPath } from "./v2.ts";
 
-/** Tools that modify files — the names OpenCode v1 uses for its built-in tools. */
+/**
+ * Tools that modify files: OpenCode 1.x's built-in edit, write and apply_patch, and
+ * multiedit, which no current 1.x release ships but a project or another plugin can
+ * still register under that name.
+ */
 const EDIT_TOOLS = new Set(["edit", "write", "apply_patch", "multiedit"]);
 
 type OpencodeClient = ReturnType<typeof import("@opencode-ai/sdk").createOpencodeClient>;
@@ -58,15 +63,40 @@ function getFilePath(args: any): string {
 }
 
 /**
- * Files a tool call will touch. apply_patch paths are resolved against the session
- * directory, as OpenCode does; other tools' paths are used as given.
+ * The file an edit or write path names, computed the way OpenCode v1 does it
+ * (tool/edit.ts and tool/write.ts): an absolute path as given, a relative one joined to
+ * the session directory. apply_patch uses path.resolve instead (see patchPaths), and v2
+ * has its own rule (resolveToolPath); both normalize `..` in an absolute path, which on
+ * disk can name a different file when the folder before it is a symlink.
+ */
+function sessionPath(directory: string, filePath: string): string {
+  return isAbsolute(filePath) ? filePath : join(directory, filePath);
+}
+
+/**
+ * Files a tool call will touch, resolved against the session directory as OpenCode's
+ * built-in tools resolve them, not against the OpenCode process's working directory. A
+ * custom tool (such as a multiedit) is assumed to follow the built-in edit's rule for its
+ * top-level path.
  */
 function getAllFilePaths(tool: string, args: any, directory: string): string[] {
   if (tool === "apply_patch") {
     return patchPaths(parsePatchOps(args?.patchText), directory);
   }
   const fp = getFilePath(args);
-  return fp ? [fp] : [];
+  return fp ? [sessionPath(directory, fp)] : [];
+}
+
+/**
+ * The folder OpenCode 1.x runs a bash command in for a `workdir` argument (`resolvePath` in
+ * tool/shell.ts at 1.19.6, tool/bash.ts at 1.3.13): path.resolve against the session
+ * directory after the Windows drive rewrite. Unlike 2.x it never expands `~`. On Windows
+ * with a POSIX shell, OpenCode first asks `cygpath` about a path like `/usr/x`; that isn't
+ * reproduced here.
+ */
+export function v1WorkdirPath(workdir: string, base: string, platform: string = process.platform): string {
+  const lib = platform === "win32" ? win32 : posix;
+  return lib.resolve(base, windowsShellPath(workdir, platform));
 }
 
 /**
@@ -117,7 +147,7 @@ export const McPrevent: Plugin = async ({ client, directory, worktree }) => {
       if (tool === "bash") {
         const base = directory || worktree;
         const workdir = (output.args as any)?.workdir;
-        const cwd = typeof workdir === "string" && workdir ? resolveToolPath(workdir, base) : base;
+        const cwd = typeof workdir === "string" && workdir ? v1WorkdirPath(workdir, base) : base;
         await prevent.checkCommit(sessionID, command, cwd);
       }
     },

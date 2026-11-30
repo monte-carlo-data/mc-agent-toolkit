@@ -5,6 +5,14 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Cursor will be d
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.1] - 2026-11-30
+
+### Fixed
+
+- OpenCode 1.x: relative `edit` and `write` paths are resolved against the session directory, as OpenCode resolves them. Before, Prevent resolved them against the OpenCode process's working directory, so when the two differed a relative edit to an existing dbt model could skip the gate, and a model under a custom `model-paths` folder or a path relative to a subfolder (such as a macro edited from inside `macros/`) could go ungated and untracked. Absolute paths are checked as given, as before. A custom tool named `multiedit` is treated the same way, assuming it resolves its `filePath` as `edit` does. OpenCode 2.x already resolved `edit` and `write` paths.
+- OpenCode 1.x: the commit checkpoint reads a leading `~` in the `bash` tool's `workdir` as a folder named `~`, as OpenCode 1.x does. It used to read it as your home folder, so it could check a different repository from the one the commit ran in.
+- OpenCode 2.x: Prevent recognizes a path on another machine the way OpenCode does (`name:/path` and `name:~/path`, where the name is 2 to 63 lowercase letters, digits or dashes). Such a path is checked only when that file exists in a local folder named `name:`, since the plugin can't tell whether OpenCode's machines feature is on. Before, `name:~/path` wasn't recognized, and a path such as `c:/x` on Linux or `GPU:/x` was skipped although OpenCode reads it as a local path.
+
 ## [1.34.0] - 2026-11-28
 
 ### Added

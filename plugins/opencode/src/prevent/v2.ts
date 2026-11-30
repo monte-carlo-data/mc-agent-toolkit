@@ -24,7 +24,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { homedir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, posix, win32 } from "node:path";
 import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/install-beacon.ts";
 import { parsePatchOpsV2 } from "./apply-patch.ts";
@@ -59,6 +59,21 @@ function messageID(): string {
 }
 
 /**
+ * On Windows, a shell-style drive path (`/c/`, `/mnt/c/`, `/cygdrive/c/`, `/c:/`) rewritten
+ * to name the drive, as OpenCode's `windowsPath` does (packages/util/src/fs-util.ts at
+ * 2.4.1, packages/core/src/fs-util.ts at 1.19.6); unchanged elsewhere.
+ */
+export function windowsShellPath(input: string, platform: string = process.platform): string {
+  if (platform !== "win32") return input;
+  const drive = (_: string, letter: string) => `${letter.toUpperCase()}:/`;
+  return input
+    .replace(/^\/([a-zA-Z]):(?:[\\/]|$)/, drive)
+    .replace(/^\/([a-zA-Z])(?:\/|$)/, drive)
+    .replace(/^\/cygdrive\/([a-zA-Z])(?:\/|$)/, drive)
+    .replace(/^\/mnt\/([a-zA-Z])(?:\/|$)/, drive);
+}
+
+/**
  * `input` resolved the way OpenCode resolves a tool path (`resolvePath` in
  * packages/core/src/file-access.ts, `windowsPath` in packages/util/src/fs-util.ts): on
  * Windows a shell-style drive path (`/c/`, `/mnt/c/`, `/cygdrive/c/`, `/c:/`) names
@@ -72,15 +87,7 @@ export function resolveToolPath(
   home: string = homedir()
 ): string {
   const lib = platform === "win32" ? win32 : posix;
-  const drive = (_: string, letter: string) => `${letter.toUpperCase()}:/`;
-  const normalized =
-    platform === "win32"
-      ? input
-          .replace(/^\/([a-zA-Z]):(?:[\\/]|$)/, drive)
-          .replace(/^\/([a-zA-Z])(?:\/|$)/, drive)
-          .replace(/^\/cygdrive\/([a-zA-Z])(?:\/|$)/, drive)
-          .replace(/^\/mnt\/([a-zA-Z])(?:\/|$)/, drive)
-      : input;
+  const normalized = windowsShellPath(input, platform);
   if (normalized === "~") return lib.resolve(base, home);
   if (normalized.startsWith("~/") || (platform === "win32" && normalized.startsWith("~\\"))) {
     return lib.resolve(base, lib.join(home, normalized.slice(2)));
@@ -111,14 +118,23 @@ function fingerprint(path: string): string | null {
 // and a declined permission fail before anything is written.
 const PATCH_WRITE_FAILURE = /^(Failed to (delete|write|rename|read|sync) |Wrote )/;
 
-// `name:/path` addresses a file on another machine (OpenCode's machines feature); on
-// Windows a single letter is a drive.
-export function onAnotherMachine(path: string, platform: string = process.platform): boolean {
-  const match = /^([^/\\:]+):[/\\]/.exec(path);
-  return match !== null && !(platform === "win32" && match[1].length === 1);
+// OpenCode's machines feature reads `name:/path` or `name:~/path` as a path on another
+// machine (machine/path.ts and Machines.Name at 2.4.1): a name of 2-63 lowercase letters,
+// digits or dashes that isn't "local", and a path that starts with / or ~ but not //.
+// Whether that applies depends on the feature flag, which a plugin can't read.
+export function mayNameMachine(path: string): boolean {
+  const match = /^([a-z][a-z0-9-]{1,62}):(.*)$/s.exec(path);
+  if (!match || match[1] === "local") return false;
+  const rest = match[2];
+  return (rest.startsWith("/") || rest.startsWith("~")) && !rest.startsWith("//");
 }
 
-/** The local files a call edits; a file on another machine isn't checked here. */
+/**
+ * The local files a call edits. A path that may name another machine is checked as the
+ * local folder it would otherwise name (the feature off) only when that file exists here:
+ * with the feature on, OpenCode edits it on the other machine, and this one has nothing
+ * to check. A deleted model in such a folder therefore isn't tracked.
+ */
 function editedPaths(tool: string, input: any, base: string): string[] {
   const paths: string[] =
     tool === "patch"
@@ -126,7 +142,11 @@ function editedPaths(tool: string, input: any, base: string): string[] {
       : typeof input?.path === "string" && input.path
         ? [input.path]
         : [];
-  return [...new Set(paths.filter((p) => !onAnotherMachine(p)).map((p) => resolvePath(p, base)))];
+  const local = paths.flatMap((p) => {
+    const resolved = resolvePath(p, base);
+    return !mayNameMachine(p) || existsSync(resolved) ? [resolved] : [];
+  });
+  return [...new Set(local)];
 }
 
 /** Text the assistant wrote in a v2 session message; nothing for user or synthetic text. */
