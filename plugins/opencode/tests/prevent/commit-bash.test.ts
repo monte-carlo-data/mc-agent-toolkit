@@ -39,7 +39,7 @@ function toplevel(dir: string): string | null {
 }
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), "commit-bash-")));
+  base = realpathSync(mkdtempSync(join(tmpdir(), "commit bash's-")));
   dirs = {
     session: join(base, "session"),
     other: join(base, "other"),
@@ -71,9 +71,14 @@ function runInBash(command: string): string[] {
 }
 
 // `$O` stands for a folder other than the session folder (a stand-in for `cd /tmp`),
-// `$R` for the repository the agent meant, `$G` for git's full path.
+// `$R` for the repository the agent meant, `$G` for git's full path. Each is pasted in
+// single-quoted, so a temp folder whose path holds a space or a shell character stays one word.
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 const fill = (cmd: string) =>
-  cmd.replaceAll("$O", dirs.other).replaceAll("$R", dirs.repo).replaceAll("$G", gitPath);
+  cmd
+    .replaceAll("$O", shellQuote(dirs.other))
+    .replaceAll("$R", shellQuote(dirs.repo))
+    .replaceAll("$G", shellQuote(gitPath));
 
 const COMMITTING: string[] = [
   "git commit -m x",
@@ -92,7 +97,7 @@ const COMMITTING: string[] = [
   "command git commit -m x",
   "$G commit -m x",
   "bash -c 'git commit -m x'",
-  "bash -lc 'cd $O && git commit -m x'",
+  'bash -lc "cd $O && git commit -m x"',
   'sh -c "git commit -m x"',
   'eval "git commit -m x"',
   "eval git commit -m x",
