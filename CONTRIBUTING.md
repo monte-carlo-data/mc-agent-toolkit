@@ -317,7 +317,7 @@ For skills that need hooks, follow the two-layer pattern:
 1. **Shared logic** (`plugins/shared/<skill>/lib/`): Platform-agnostic Python. All decision-making. No editor-specific I/O.
 2. **Editor adapters** (`plugins/<editor>/hooks/<skill>/`): Thin scripts that read editor-specific JSON, call shared logic, and format output.
 
-Before changing a gate, read [`.claude/rules/hooks.md`](.claude/rules/hooks.md): how to test it on each host, what it does when it can't decide, and bounding calls that block the user.
+Before changing a gate, read [`.claude/rules/hooks.md`](.claude/rules/hooks.md): how to test it on each host, what it does when it can't decide, and bounding calls that block the user below the host's hook timeout.
 
 OpenCode is an exception — it ports hook logic to TypeScript since OpenCode plugins are TypeScript modules. One module serves OpenCode 1.x (`@opencode-ai/plugin`) and 2.x (`@opencode/plugin`): `src/prevent/core.ts` holds the decisions, `v1.ts` and `v2.ts` the per-version wiring. See `plugins/opencode/src/prevent/` for a complete example.
 
