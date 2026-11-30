@@ -1190,11 +1190,17 @@ describe("edit, write and multiedit paths", () => {
     expect(getEditedTables("s1")).toEqual(["rel_schema"]);
   });
 
-  it("lets a relative path to a new model through", async () => {
+  it("lets a relative write of a new model through and tracks it once written", async () => {
     const { projectDir } = createDbtProject(tmpDir, { models: { "other.sql": MODEL } });
     const hooks = await session(projectDir, "models/rel_new.sql");
+    const args = { filePath: "models/rel_new.sql", content: MODEL };
 
-    await before(hooks, "write", { filePath: "models/rel_new.sql" });
+    await expect(before(hooks, "write", args)).resolves.toBeUndefined();
+    expect(getImpactCheckState("s1", "rel_new")).toBeNull();
+    writeFileSync(join(projectDir, "models/rel_new.sql"), MODEL);
+    await after(hooks, "write", args);
+
+    expect(getEditedTables("s1")).toEqual(["rel_new"]);
   });
 
   it("tracks the original model after a relative write replaces it with plain SQL", async () => {
