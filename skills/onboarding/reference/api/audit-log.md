@@ -26,6 +26,7 @@ List the account's audit log, newest first: who did what, when, from where, and 
 | `include_read_only_calls` | `bool` | no | `true` to include read-only API calls. `false`, the default, leaves them out. |
 | `cursor` | `str` | no | Position to continue from, as returned in `next_cursor` by the previous page. Omit it to start from the first page. The value is opaque; do not build or modify one. |
 | `limit` | `int` | no | Maximum number of items to return, between 1 and 100. |
+| `with_count` | `bool` | no | Whether to also return the total number of items across every page, in `count`. Off by default: counting costs an extra query. |
 
 ### Response
 
