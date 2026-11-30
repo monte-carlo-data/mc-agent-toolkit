@@ -271,9 +271,9 @@ class PublishTest(RepoFixture):
             self.publish("v9.9.9")
 
     def test_version_must_match_tag(self):
-        self.git("tag", "v1.2.3")
-        with self.assertRaisesRegex(publish_mod.PublishError, "9.9.9"):
-            self.publish("v1.2.3")
+        self.git("tag", "v9.10.0")
+        with self.assertRaisesRegex(publish_mod.PublishError, "has plugin version 9.9.9, not 9.10.0"):
+            self.publish("v9.10.0")
 
     def test_expected_sha_must_match(self):
         with self.assertRaisesRegex(publish_mod.PublishError, "expected"):
@@ -817,6 +817,21 @@ class BackfillTest(RepoFixture):
         self.assertEqual(self.processed(result), ["v9.9.11"])
         self.assertNotIn("9.9.9", self.pins())
 
+    def test_an_own_release_before_the_first_coco_release_is_refused_up_front(self):
+        # Older releases have no Cortex Code plugin to build; say so instead of failing mid-build.
+        first = publish_mod.FIRST_COCO_RELEASE
+        publish_mod.FIRST_COCO_RELEASE = (9, 9, 10)  # stands in for 1.32.0
+        try:
+            self.ship("9.9.9")
+            before = self.remote_refs()
+            with self.assertRaisesRegex(publish_mod.PublishError, "before the first CoCo Desktop release"):
+                self.backfill("v9.9.9")
+            with self.assertRaisesRegex(publish_mod.PublishError, "before the first CoCo Desktop release"):
+                self.publish("v9.9.9")
+        finally:
+            publish_mod.FIRST_COCO_RELEASE = first
+        self.assertEqual(self.remote_refs(), before)
+
     def test_versions_must_be_plain_ascii_without_leading_zeros(self):
         self.ship("9.9.9")
         self.publish("v9.9.9")
@@ -830,6 +845,7 @@ class BackfillTest(RepoFixture):
         self.ship("9.9.13")
         result = self.backfill("v9.9.13")
         self.assertEqual(result["failed"], [])
+        self.assertEqual(result["skipped"], [])
         self.assertEqual(self.processed(result), ["v9.9.10", "v9.9.13"])
         with self.assertRaisesRegex(publish_mod.PublishError, "v<major>"):
             self.publish("v09.9.12")

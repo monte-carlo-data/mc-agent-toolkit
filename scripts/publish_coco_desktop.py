@@ -154,6 +154,9 @@ def check_source(tag: str, repo: Path, remote: str, expect_sha: str | None = Non
     if not SOURCE_TAG.fullmatch(tag):
         raise PublishError(f"source tag {tag!r} is not v<major>.<minor>.<patch>")
     version = tag[1:]
+    if version_tuple(version) < FIRST_COCO_RELEASE:
+        first = ".".join(map(str, FIRST_COCO_RELEASE))
+        raise PublishError(f"{tag} is before the first CoCo Desktop release, v{first}: it has no build to publish")
 
     # Only a tag counts: a branch named like one must never be published as a release.
     local_oid = git(repo, "rev-parse", "-q", "--verify", f"refs/tags/{tag}", check=False)
@@ -281,9 +284,9 @@ def publish_all(tag: str, repo: Path = Path("."), remote: str = "origin", expect
 
     A release qualifies if its v<X.Y.Z> tag is on the remote, its commit is on require_ancestor,
     its version is newer than the oldest pin and it has no pin. With no pins yet, only tag is
-    published, and never a release before FIRST_COCO_RELEASE. If tag itself isn't a valid release on
-    the remote and on require_ancestor, or the remote's tags can't be listed, this raises PublishError
-    before anything is pushed. After that, a release that fails, the run's own included, is recorded
+    published. No release before FIRST_COCO_RELEASE is published, tag included. If tag itself isn't
+    a valid release on the remote and on require_ancestor, or the remote's tags can't be listed, this
+    raises PublishError before anything is pushed. After that, a release that fails, the run's own included, is recorded
     under "failed" and the rest still run.
 
     tag is not rebuilt if it already has a pin: a re-run after a builder change would otherwise fail
