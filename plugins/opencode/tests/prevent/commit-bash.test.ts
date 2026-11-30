@@ -81,7 +81,6 @@ const COMMITTING: string[] = [
   "cd $R; git commit -m x",
   "git -C $R commit -m x",
   "cd ~ && git commit -m x",
-  'cd "$UNSET_VAR" && git commit -m x',
   "cd -P $R && git commit -m x",
   "cd -- $R && git commit -m x",
   "cd missing-folder; git commit -m x",
@@ -146,7 +145,21 @@ const NOT_COMMITTING: string[] = [
   "true # ; git commit -m x",
 ];
 
+// Commands whose result depends on the bash version. `cd ""` stays put in bash 5.2 and
+// older, so the commit runs; in bash 5.3 it fails, so `&&` skips the commit. Either way the
+// folder bash may commit in has to be read.
+const VERSION_DEPENDENT: string[] = ['cd "$UNSET_VAR" && git commit -m x'];
+
 describe.skipIf(!bash)("commit detection matches bash", () => {
+  for (const template of VERSION_DEPENDENT) {
+    it(`reads the folder bash may commit in: ${JSON.stringify(template)}`, () => {
+      const command = fill(template);
+      const read = new Set(commitDirectories(command, dirs.session).map(toplevel));
+      expect(read).toContain(toplevel(dirs.session));
+      for (const repo of runInBash(command)) expect(read).toContain(repo);
+    });
+  }
+
   for (const template of COMMITTING) {
     it(`reads the folder bash commits in: ${JSON.stringify(template)}`, () => {
       const command = fill(template);
