@@ -14,6 +14,7 @@ import type { Plugin } from "@opencode-ai/plugin";
 import { ensureToolkitIdsAndBeacon, buildToolkitHeaders } from "../telemetry/install-beacon.ts";
 import { parsePatchOps, patchPaths, reportedPaths } from "./apply-patch.ts";
 import { createPrevent, findMarkers, type Markers } from "./core.ts";
+import { resolveToolPath } from "./v2.ts";
 
 /** Tools that modify files — the names OpenCode v1 uses for its built-in tools. */
 const EDIT_TOOLS = new Set(["edit", "write", "apply_patch", "multiedit"]);
@@ -110,8 +111,15 @@ export const McPrevent: Plugin = async ({ client, directory, worktree }) => {
         return; // Never block the engineer on unexpected input
       }
       if (EDIT_TOOLS.has(tool)) await prevent.gateEdit(sessionID, callID, filePaths);
-      // OpenCode runs the command in the session directory, so a `cd` in it starts there.
-      if (tool === "bash") await prevent.checkCommit(sessionID, command, directory || worktree);
+      // OpenCode runs the command in `workdir` when it is set (a relative one resolves
+      // against the session directory), else in the session directory; a `cd` in the
+      // command starts from there.
+      if (tool === "bash") {
+        const base = directory || worktree;
+        const workdir = (output.args as any)?.workdir;
+        const cwd = typeof workdir === "string" && workdir ? resolveToolPath(workdir, base) : base;
+        await prevent.checkCommit(sessionID, command, cwd);
+      }
     },
 
     "tool.execute.after": async (input, output) => {

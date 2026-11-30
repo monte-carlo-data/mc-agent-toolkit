@@ -10,7 +10,7 @@
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isDbtModel, isDbtSchemaFile, extractTableName } from "./detect.ts";
-import { commitDirectory, getStagedModels } from "./commit.ts";
+import { findCommits, getStagedModels, type StagedModel } from "./commit.ts";
 import {
   cleanupStaleCache,
   getImpactCheckState,
@@ -135,6 +135,38 @@ function editBlockMessage(tableName: string): string {
     workflowOrderNote +
     " " +
     hookTriggeredNote
+  );
+}
+
+/**
+ * The commit checkpoint's question. The commit is paused only once, so the text says
+ * git did not run and that the same command goes through once the user has answered.
+ */
+function commitPauseMessage(tables: string[], gapTables: string[], stagesFiles: boolean): string {
+  const tableList = tables.join(", ");
+  let questions = `Committing changes to ${tableList}. Run validation queries before committing? (yes / no)`;
+  if (gapTables.length > 0) {
+    questions +=
+      `\n\nMonitor coverage: the impact assessment found no custom monitors ` +
+      `on ${gapTables.join(", ")}. Generate monitor definitions before committing? (yes / no)`;
+  }
+  // Agents read a paused `git add ... && git commit` as having staged the files.
+  const paused = stagesFiles
+    ? "This command was paused once. Git did not run, so nothing was staged or committed."
+    : "This commit was paused once. Git did not run.";
+  const ask =
+    gapTables.length > 0
+      ? "Ask the user both questions above and wait for their answers."
+      : "Ask the user the question above and wait for their answer.";
+  const done =
+    gapTables.length > 0
+      ? "and any validation or monitors they asked for are done"
+      : "and any validation they asked for is done";
+  return (
+    `${questions}\n\n${paused} ${ask} When the user has answered, ${done}, run the ` +
+    "same commit command again. It will go through, because this pause happens once for " +
+    "these staged changes. If the user doesn't want to commit, don't. Don't use another " +
+    "command to get around this pause."
   );
 }
 
@@ -272,50 +304,49 @@ export function createPrevent(readMarkers: MarkerReader) {
     },
 
     /**
-     * Commit checkpoint: for a `git commit` run in `cwd`, throws a Prevent block that
-     * asks about validation when a staged model's assessment ran. It asks once per
-     * staged change in a session, so retrying the same commit goes through, and
-     * changing a model's staged content asks again. Never throws anything else.
+     * Commit checkpoint: for a `git commit` run from `cwd`, throws a Prevent block that
+     * asks about validation when a model the commit records had its assessment run. The
+     * models are read in every folder the commit may run in, including files a `git add`
+     * earlier in the command stages. It asks once per staged change in a session, so
+     * retrying the same commit goes through, and changing a model's staged content asks
+     * again. Never throws anything else.
      */
     async checkCommit(sessionID: string, command: string, cwd: string): Promise<void> {
       try {
-        const repoDir = commitDirectory(command, cwd);
-        if (repoDir === null) return;
-        const staged = await getStagedModels(repoDir);
-        if (!staged || staged.models.length === 0) return;
+        const { dirs, adds } = findCommits(command, cwd);
+        const byRoot = new Map<string, StagedModel[]>();
+        for (const dir of dirs) {
+          const staged = await getStagedModels(dir, adds);
+          if (staged && !byRoot.has(staged.root)) byRoot.set(staged.root, staged.models);
+        }
 
         // Only prompt if impact assessment ran for at least one staged table
-        const w4Tables = [...new Set(staged.models.map((m) => m.table))].filter(
+        const allModels = [...byRoot.values()].flat();
+        const w4Tables = [...new Set(allModels.map((m) => m.table))].filter(
           (t) => getImpactCheckState(sessionID, t) === "verified"
         );
         if (w4Tables.length === 0) return;
 
-        const eligible = staged.models
-          .filter((m) => w4Tables.includes(m.table))
-          .map((m) => [m.path, m.blob])
-          .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-        const digest = createHash("sha256").update(JSON.stringify([staged.root, eligible])).digest("hex");
+        const byFirst = (a: readonly unknown[], b: readonly unknown[]) =>
+          String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0;
+        const eligible = [...byRoot]
+          .map(([root, models]) => [
+            root,
+            models
+              .filter((m) => w4Tables.includes(m.table))
+              .map((m) => [m.path, m.blob])
+              .sort(byFirst),
+          ] as const)
+          .filter(([, models]) => models.length > 0)
+          .sort(byFirst);
+        const digest = createHash("sha256").update(JSON.stringify(eligible)).digest("hex");
         cleanupStaleCache();
         if (!claimCommitCheckpoint(sessionID, digest)) return;
 
-        const tableList = w4Tables.join(", ");
         const gapTables = w4Tables.filter((t) => hasMonitorGap(sessionID, t));
-
-        let message = `Committing changes to ${tableList}. Run validation queries before committing? (yes / no)`;
-
-        if (gapTables.length > 0) {
-          const gapList = gapTables.join(", ");
-          message +=
-            `\n\nMonitor coverage: the impact assessment found no custom monitors ` +
-            `on ${gapList}. Generate monitor definitions before committing? (yes / no)`;
-          for (const t of gapTables) {
-            clearMonitorGap(sessionID, t);
-          }
-        }
-
-        // Inject context by throwing — the LLM will see this message and can
-        // present it to the user before retrying the commit.
-        throw new Error(`${BLOCK_PREFIX} ${message}`);
+        for (const t of gapTables) clearMonitorGap(sessionID, t);
+        // Thrown as a deny: the model sees this as the command's result.
+        throw new Error(`${BLOCK_PREFIX} ${commitPauseMessage(w4Tables, gapTables, adds.length > 0)}`);
       } catch (e) {
         if (isPreventBlock(e)) throw e;
       }

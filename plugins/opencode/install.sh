@@ -84,8 +84,8 @@ if [ -f "$OPENCODE_JSON" ]; then
     echo "  ✓ Plugin already registered in opencode.json"
   elif grep -q '"\.opencode/plugins/mc-agent-toolkit"' "$OPENCODE_JSON" 2>/dev/null; then
     echo "  ⚠ opencode.json registers the plugin as \".opencode/plugins/mc-agent-toolkit\"."
-    echo "    OpenCode 2 reads that as a package name and loads a second, duplicate copy."
-    echo "    Change the entry to:"
+    echo "    OpenCode 2 reads that as an npm package name, fails to install it and logs a warning."
+    echo "    The plugin still runs from the folder. To remove the warning, change the entry to:"
     echo '    "./.opencode/plugins/mc-agent-toolkit"'
     NEEDS_GUIDANCE=true
   else

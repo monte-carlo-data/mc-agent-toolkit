@@ -12,7 +12,8 @@
  *   as a synthetic message, so the model takes one more step and asks it (like Claude
  *   Code's Stop hook; v1 adds it without a reply)
  * - MCP headers: `ctx.mcp.transform`
- * - install beacon: the `session.created` event
+ * - install beacon: at setup, and on `session.created` (OpenCode doesn't always deliver
+ *   the event for the session that starts it)
  *
  * v2 names its built-in tools `edit`, `write` and `patch` (with `path` / `patchText`)
  * and `shell` (`command`, optional `workdir`). Its input-repair plugin rewrites `bash`
@@ -306,6 +307,9 @@ export async function setup(ctx: Context) {
       // Fail-open — telemetry must never break MCP setup.
     }
   });
+
+  // Deduped per toolkit version, so firing it on every setup and session posts once.
+  if (!remote) void ensureToolkitIdsAndBeacon().catch(() => {});
 
   void (async () => {
     const events = ctx.event.subscribe({

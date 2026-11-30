@@ -16,6 +16,8 @@ export type FakeOptions = {
   syntheticFails?: number;
   /** Make `session.synthetic` admit the message, then reject (an interrupted call). */
   syntheticFailsAfterAdmit?: boolean;
+  /** A session's own directory, when it differs from the plugin instance's location. */
+  sessionDirectories?: Record<string, string>;
   /** The plugin instance's remote workspace, if any. */
   workspaceID?: string;
 };
@@ -65,7 +67,7 @@ export function createFakeContext(options: FakeOptions) {
       },
       get: async ({ sessionID }: { sessionID: string }) => ({
         id: sessionID,
-        location: { directory: options.directory },
+        location: { directory: options.sessionDirectories?.[sessionID] ?? options.directory },
         ...(options.parents?.[sessionID] ? { parentID: options.parents[sessionID] } : {}),
       }),
     },

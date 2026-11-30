@@ -4,7 +4,7 @@
  * `write`, `patch` and `shell`, and `edit`/`write` take `path`.
  */
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readFileSync } from "fs";
 import { join, relative } from "path";
 import { homedir, tmpdir } from "os";
 import { execFileSync } from "child_process";
@@ -71,6 +71,9 @@ function initGitRepo() {
 }
 
 const assistant = (text: string) => ({ type: "assistant", content: [{ type: "text", text }] });
+// A verification failure, which happens before anything is written (OpenCode 2.4.1's text).
+const VERIFICATION_FAILURE =
+  "patch verification failed: Failed to read file to update /project/models/orders.sql: file does not exist";
 const patch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
 
 describe("v2 module shape", () => {
@@ -107,6 +110,13 @@ describe("v2 pre-edit gate", () => {
         })
       )
     ).rejects.toThrow("customers");
+  });
+
+  it("resolves a relative path against the session's own directory, not the plugin's location", async () => {
+    const elsewhere = join(tmpDir, "elsewhere");
+    mkdirSync(elsewhere);
+    const fake = await setup({ directory: elsewhere, sessionDirectories: { ses_1: projectDir } });
+    await expect(fake.before(toolEvent("edit", { path: "models/orders.sql" }))).rejects.toThrow("orders");
   });
 
   it("gates a `patch` header written with leading whitespace, as v2's parser accepts it", async () => {
@@ -236,6 +246,24 @@ describe("v2 pre-edit gate", () => {
         ses_1: [
           { type: "user", text: "MC_IMPACT_CHECK_COMPLETE: orders" },
           { type: "synthetic", text: "MC_IMPACT_CHECK_COMPLETE: orders" },
+        ],
+      },
+    });
+    markImpactCheckInjected("ses_1", "orders");
+    await expect(fake.before(toolEvent("edit", { path: "models/orders.sql" }))).rejects.toThrow("not completed yet");
+  });
+
+  it("ignores a marker in an assistant part that isn't text, such as reasoning", async () => {
+    const fake = await setup({
+      messages: {
+        ses_1: [
+          {
+            type: "assistant",
+            content: [
+              { type: "reasoning", text: "MC_IMPACT_CHECK_COMPLETE: orders" },
+              { type: "tool", text: "MC_IMPACT_CHECK_COMPLETE: orders" },
+            ],
+          },
         ],
       },
     });
@@ -481,7 +509,24 @@ console.log("done");
       patchText: patch("*** Update File: models/orders.sql", "@@", "-not in the file", "+b"),
     });
     await fake.before(event);
-    await fake.after({ ...event, status: "error", error: { message: "patch verification failed" } });
+    await fake.after({ ...event, status: "error", error: { message: VERIFICATION_FAILURE } });
+    expect(getEditedTables("ses_1")).toEqual([]);
+  });
+
+  it("doesn't read a verification failure that quotes a write error as a failure after writing", async () => {
+    const fake = await setup();
+    markImpactCheckVerified("ses_1", "orders");
+    const event = toolEvent("patch", {
+      patchText: patch("*** Update File: models/orders.sql", "@@", "-SELECT * FROM {{ ref('raw') }}", "+b"),
+    });
+    await fake.before(event);
+    // The file differs from the snapshot, so a wrong read of the message would track it.
+    writeFileSync(join(projectDir, "models/orders.sql"), "SELECT 2 FROM {{ ref('raw') }}");
+    await fake.after({
+      ...event,
+      status: "error",
+      error: { message: `patch verification failed: Failed to write ${join(projectDir, "models/orders.sql")}: EACCES` },
+    });
     expect(getEditedTables("ses_1")).toEqual([]);
   });
 
@@ -785,6 +830,17 @@ describe("v2 end-of-turn reminder (experimental.idle)", () => {
     expect(fake.synthetic[0].text).toContain("You've changed 1 dbt model(s): orders");
   });
 
+  it("marks the root's assessment as asked when the subagent's was", async () => {
+    const fake = await setup({ parents: { ses_child: "ses_parent" } });
+    markImpactCheckInjected("ses_child", "orders");
+    await fake.after({
+      ...toolEvent("edit", { path: "models/orders.sql" }, { sessionID: "ses_child" }),
+      status: "completed",
+      result: {},
+    });
+    expect(getImpactCheckState("ses_parent", "orders")).toBe("injected");
+  });
+
   it("doesn't downgrade a root that already verified the model", async () => {
     const fake = await setup({ parents: { ses_child: "ses_parent" } });
     markImpactCheckVerified("ses_parent", "orders");
@@ -894,7 +950,8 @@ describe("v2 MCP headers", () => {
   });
 
   it("leaves a local server alone and creates no install id when the server is absent", async () => {
-    const fake = await setup();
+    // A remote location, since a local one creates the id for its install beacon at setup.
+    const fake = await setup({ workspaceID: "wrk_1" });
     const servers = fake.applyMcp({ "monte-carlo-mcp": { type: "local", command: ["x"] } });
     expect(servers["monte-carlo-mcp"].headers).toBeUndefined();
     fake.applyMcp({});
@@ -908,19 +965,67 @@ describe("v2 MCP headers", () => {
     expect(servers["monte-carlo-mcp"].headers).toBeUndefined();
   });
 
-  // The preload points the beacon at a local address that refuses the connection.
-  it("runs the install beacon when a session is created", async () => {
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const idPath = () => join(xdg, "opencode", "mc-agent-toolkit", "toolkit_session_id");
+
+  async function withFetchStub(run: (posts: string[]) => Promise<void>) {
+    const real = globalThis.fetch;
+    const posts: string[] = [];
+    globalThis.fetch = (async (_url: any, init: any) => {
+      posts.push(String(init?.body));
+      return new Response("{}");
+    }) as any;
+    try {
+      await run(posts);
+    } finally {
+      globalThis.fetch = real;
+    }
+  }
+
+  // OpenCode 2.x doesn't always deliver `session.created` for the session that starts it.
+  it("posts the install beacon at setup, with no session event", async () => {
+    await withFetchStub(async (posts) => {
+      await setup();
+      await settle();
+      expect(posts).toHaveLength(1);
+      expect(JSON.parse(posts[0]).event).toBe("Toolkit Installed");
+    });
+  });
+
+  it("posts the install beacon once when a session is created after setup", async () => {
+    await withFetchStub(async (posts) => {
+      const fake = await setup();
+      await settle();
+      await fake.emit({ type: "session.created", location: { directory: projectDir }, data: { sessionID: "ses_2" } });
+      await settle();
+      expect(posts).toHaveLength(1);
+    });
+  });
+
+  it("posts no install beacon from a remote location", async () => {
+    await withFetchStub(async (posts) => {
+      await setup({ workspaceID: "wrk_1" });
+      await settle();
+      expect(posts).toHaveLength(0);
+    });
+  });
+
+  it("rotates the session id when a session is created", async () => {
     const fake = await setup();
+    await settle();
+    const before = readFileSync(idPath(), "utf8");
     await fake.emit({ type: "session.created", location: { directory: projectDir }, data: { sessionID: "ses_2" } });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(existsSync(join(xdg, "opencode", "mc-agent-toolkit", "toolkit_session_id"))).toBe(true);
+    await settle();
+    expect(readFileSync(idPath(), "utf8")).not.toBe(before);
   });
 
   it("leaves a session created in another location to that location's plugin", async () => {
     const fake = await setup();
+    await settle();
+    const before = readFileSync(idPath(), "utf8");
     await fake.emit({ type: "session.created", location: { directory: "/elsewhere" }, data: { sessionID: "ses_2" } });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(existsSync(join(xdg, "opencode", "mc-agent-toolkit", "toolkit_session_id"))).toBe(false);
+    await settle();
+    expect(readFileSync(idPath(), "utf8")).toBe(before);
   });
 });
 

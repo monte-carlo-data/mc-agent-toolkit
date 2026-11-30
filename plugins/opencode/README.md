@@ -95,10 +95,9 @@ opencode mcp auth monte-carlo-mcp
 
 - OpenCode 1.x loads the plugin only from the `plugin` entry. It doesn't scan `.opencode/plugins/` for folders.
 - OpenCode 2.x finds the `.opencode/plugins/mc-agent-toolkit/` folder by itself. It also reads the 1.x `plugin` key (its own key is `plugins`), and an entry that names the same folder loads it once.
-- Write the entry with a leading `./`. OpenCode 2.x treats a path without `./` or `../` as a package name: with the entry `".opencode/plugins/mc-agent-toolkit"` that installs before 1.34.0 wrote, it installs a second copy through its package cache, reports it as a duplicate plugin ID, and logs a failed update check. The copy it found in the folder still runs. Change the entry to `"./.opencode/plugins/mc-agent-toolkit"`. OpenCode 1.x accepts both spellings.
+- Write the entry with a leading `./`. OpenCode 2.x treats a path without `./`, `../`, an absolute path or `file://` as an npm package name. With the entry `".opencode/plugins/mc-agent-toolkit"` that installs before 1.34.0 wrote, OpenCode 2.x tries to install a package by that name from npm. That fails and puts a warning in its log. The plugin still runs from the folder. Change the entry to `"./.opencode/plugins/mc-agent-toolkit"` to remove the warning. OpenCode 1.x accepts both spellings.
 - In an `opencode.json` inside `.opencode/`, paths are relative to that folder: use `"./plugins/mc-agent-toolkit"`.
 - Install the plugin once, in the project or in your global OpenCode config, not both: OpenCode 2.x reports the second copy as a duplicate plugin ID.
-- To check that it loaded on OpenCode 2.x, run `opencode plugin list` and look for `mc-prevent`.
 
 ### Updating
 
@@ -169,9 +168,8 @@ See [skills/prevent/references/TROUBLESHOOTING.md](../../../skills/prevent/refer
 1. Ensure `bun install --production` was run in the plugin directory
 2. Check OpenCode logs: `.opencode/logs/`
 3. Verify the plugin directory contains `src/index.ts` with a default export
-4. On OpenCode 2.x, the `plugin` entry in `opencode.json` needs the `./` prefix (`"./.opencode/plugins/mc-agent-toolkit"`). Without it OpenCode reads the entry as an npm package name and fails to load it.
-5. On OpenCode 2.x, run `opencode plugin list`. It shows plugins that failed to load.
-6. A "Duplicate plugin ID" error on OpenCode 2.x means the plugin is both found in `.opencode/plugins/` and listed under a different path. Keep one copy, and write the entry as above.
+4. On OpenCode 2.x, the `plugin` entry in `opencode.json` needs the `./` prefix (`"./.opencode/plugins/mc-agent-toolkit"`). Without it OpenCode reads the entry as an npm package name, fails to install it and logs a warning. The plugin still runs from the folder.
+5. A "Duplicate plugin ID" error on OpenCode 2.x means the plugin is installed in two places, for example in the project and in your global OpenCode config. Keep one copy.
 
 ### MCP tools not appearing
 
