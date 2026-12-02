@@ -12,7 +12,7 @@ Extract these from the `get_monitors` config response for your Phase 2 analysis:
 - WHERE condition (`where_condition`)
 - Aggregation bucket (`aggregate_by`: `hour`, `day`, `week`, `month`)
 - Time axis: `aggregate_time_field` (a column) or `aggregate_time_sql` (an expression)
-- Collection lag (`collection_lag_minutes`)
+- Collection lag (`collection_lag_hours`)
 
 ---
 
