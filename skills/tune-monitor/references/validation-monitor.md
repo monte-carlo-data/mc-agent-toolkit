@@ -48,6 +48,19 @@ changes risk masking real issues.
 
 The alert condition is a FilterGroup tree. When tuning:
 
+### Widen a stale allowed set
+
+If breaches trace to a value that is new, has stayed stable since it first appeared, and was
+never actioned, and the condition's fixed allowed set (for example an `in_set` list) predates
+it, the monitor's expectation is stale, not the data. Add the value to the set and keep every
+existing value, so unknown values still alert. This preserves the monitor's signal; it is not
+loosening.
+
+Widening the set normally needs a sustained run of breaches on that value. However, if the TSA
+also says why the value is valid (for example, a new carrier started shipping orders), one
+breach is enough.
+Never add a value that the breached rows or TSA don't show.
+
 ### Add exclusions
 
 Add SQL conditions or additional predicates to exclude known-valid edge cases that trigger
