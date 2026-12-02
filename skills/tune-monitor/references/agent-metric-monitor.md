@@ -121,7 +121,7 @@ preview-then-confirm rules from the metric monitor reference apply (always pass
   rejects an explicit reference to its own store (it resolves it from the agent automatically).
 - **PUT semantics** — same as all monitor types: omitted fields revert to defaults. Re-pass
   everything you want to keep, and note these easy-to-miss fields:
-  - `is_draft` — omitting it both un-drafts AND un-pauses a paused monitor.
+  - `is_draft` — omitting it clears the draft flag. It does not unpause a paused monitor.
   - `tags` — omitting them silently drops the monitor's tags (including the agent tags the
     platform uses for routing).
   - `audiences` and `failure_audiences` — omitting `audiences` removes alert recipients;
