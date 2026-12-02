@@ -65,6 +65,7 @@ them:
 | `create_or_update_sql_monitor` | Update a custom SQL monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_validation_monitor` | Update a validation monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_table_monitor_asset_rule` | Tune freshness / volume change / unchanged size for a single table; pick the per-metric variant via `rule_type` (`last_updated_on` / `total_row_count` / `total_row_count_last_changed_on`). One call per `(table, metric)` pair (used in Phase 5). |
+| `batch_update_monitor_settings` | Change settings shared across one or more monitors, such as monitor-wide sensitivity or pause (used in Phase 5 for your own table-monitor recommendations) |
 | `create_or_update_agent_metric_monitor` | Update an agent metric monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_agent_evaluation_monitor` | Update an agent evaluation monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_agent_trajectory_monitor` | Update an agent trajectory monitor in place (pass `monitor_uuid`; used in Phase 5) |
@@ -116,7 +117,8 @@ A stored analysis is **current** only when both hold:
   `dry_run=true`, so it only previews. It can take a minute or two.
 - **`tune_monitor` returns recommendations:** present them (Phase 0.6).
 - **`tune_monitor` returns no recommendations and no `skip_reason`:** the tuning agent analyzed the
-  monitor and found nothing to change. Say so; run Phases 1–4 only if the user asks.
+  monitor and found nothing to change. Say so, giving the `no_change` category in plain words and
+  its `note` as the reason; don't invent one. Run Phases 1–4 only if the user asks.
 - **`skip_reason` names a deleted monitor or a collection failure:** relay it with its fix and
   stop. Do not fall back to your own analysis. If the alerts are run failures, point to
   remediation.
@@ -131,7 +133,14 @@ Either way, skip Phases 1–4 when the tuning agent produced recommendations.
 For each recommendation, show its title, reasoning and change summary, and the affected asset
 for table monitors. Flag every `would_reset: true`: applying it resets the monitor's learned
 thresholds, and it relearns from scratch. A recommendation whose `recommendation_type` is
-`advisory` is a note to relay, not a change to apply. If the monitor is `is_template_managed`
+`advisory` is a note to relay, not a change to apply. Two types change more than one threshold, so
+say what approving them does:
+- `pause`: the monitor's table was deleted, excluded from ingestion, or can't be reached, so no
+  tuning change helps. Applying it pauses the monitor.
+- `monitor_sensitivity`: lowers the whole table monitor's sensitivity one step, for every table
+  it covers, not one table and metric. It is the only recommendation in its run.
+
+If the monitor is `is_template_managed`
 (Phase 5 says where to read it), it is deployed with Monitors-as-Code: show the recommendations
 but do not offer to apply them.
 
