@@ -66,7 +66,6 @@ them:
 | `create_or_update_sql_monitor` | Update a custom SQL monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_validation_monitor` | Update a validation monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_table_monitor_asset_rule` | Tune freshness / volume change / unchanged size for a single table; pick the per-metric variant via `rule_type` (`last_updated_on` / `total_row_count` / `total_row_count_last_changed_on`). One call per `(table, metric)` pair (used in Phase 5). |
-| `batch_update_monitor_settings` | Change settings shared across one or more monitors, such as monitor-wide sensitivity or pause (used in Phase 5 for your own table-monitor recommendations) |
 | `create_or_update_agent_metric_monitor` | Update an agent metric monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_agent_evaluation_monitor` | Update an agent evaluation monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_agent_trajectory_monitor` | Update an agent trajectory monitor in place (pass `monitor_uuid`; used in Phase 5) |
