@@ -71,7 +71,7 @@ anomalies alone is not enough — the pattern must clearly indicate noise.
 
 - **Sensitivity**: LOW / MEDIUM / HIGH. Lower for tables that legitimately go quiet (weekends,
   batch jobs).
-- **Explicit threshold**: set a fixed threshold in minutes for how long the table can remain
+- **Explicit threshold**: set a fixed threshold in seconds for how long the table can remain
   unchanged before alerting.
 - Check "time since update" vs threshold in the incident — if the table regularly goes quiet
   for known periods, set an explicit threshold above that period.
