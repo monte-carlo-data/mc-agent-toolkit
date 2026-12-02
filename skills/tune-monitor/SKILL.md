@@ -289,7 +289,7 @@ adjustment in the per-type reference instead).
 - If the monitor fires multiple times per day but anomalies always resolve within hours → recommend
   increasing schedule interval (e.g., from 720 min to 1440 min) to reduce duplicate alerts
 - For validation and SQL monitors, repeat alerts on an identical value are not a cadence
-  problem: use notification rollup instead (see the per-type reference)
+  problem: leave the interval alone (see the per-type reference)
 - If anomalies are caused by data arriving late → recommend increasing `collection_lag`
 
 #### Snooze / training period

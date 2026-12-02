@@ -24,19 +24,37 @@ failing rows. If it returns none (no sample stored, or the account opted out of 
 tool isn't available, TSA is the only source.
 
 **Without row-level evidence:** You cannot determine _why_ rows are invalid or whether the alert
-condition itself is too broad. Only schedule changes are safe to recommend.
+condition itself is too broad. Only schedule or notification-rollup changes are safe to recommend.
 
 **With row-level evidence:** If TSA or the breached rows identify specific values, patterns, or
 root causes for the invalid rows, you can recommend alert condition modifications.
 
 ---
 
-## Schedule tuning (always safe)
+## Schedule tuning
 
-- If the monitor fires repeatedly for the same underlying issue (e.g., the same batch of invalid
-  rows detected on every run) → increase the schedule interval to reduce duplicate alerts.
-- If invalid rows appear only after specific ETL jobs → align the schedule to run after those
-  jobs complete.
+Change the schedule only when the monitor runs at the wrong rhythm for its data. Check the
+schedule type first:
+
+- **FIXED:** to run once a day after the data lands (for example, after a daily partition or
+  ETL job), set a daily interval and anchor its start time to that time of day.
+- **DYNAMIC (triggered by table or job updates):** if the trigger fires at the wrong rhythm
+  (for example, every 10 minutes when the data only changes daily), convert to FIXED with an
+  interval that matches how often the data changes. You lose the trigger link, so only do this
+  when the trigger genuinely doesn't predict when the data changes.
+- **Don't change the schedule** when the rhythm is right and the noise comes from somewhere
+  else, or when the monitor repeats on an unchanged breach. Never change the fallback interval
+  to reduce noise: it only caps staleness when triggers stop.
+
+---
+
+## Notification rollup (last resort)
+
+`event_rollup_until_changed=true` keeps the monitor running and detecting as-is, but notifies
+once per breach value and stays quiet until the value changes. It only helps when the value is
+identical run to run; a drifting value keeps notifying. Use it only when the evidence supports
+no other lever. A closed-set condition (`in_set` / NOT `in_set`) breaching on a stable new value
+is never a rollup case: widen the set instead (see Widen a stale allowed set).
 
 ---
 
@@ -107,8 +125,8 @@ If neither TSA nor breached rows are available and the monitor is noisy, say so 
 
 > This validation monitor is firing frequently, but without troubleshooting analysis or a sample
 > of the breached rows I cannot determine what the invalid rows contain. I can only recommend
-> schedule changes. To enable deeper tuning, run troubleshooting on recent incidents to identify
-> the root cause.
+> schedule or notification-rollup changes. To enable deeper tuning, run troubleshooting on recent
+> incidents to identify the root cause.
 
 ---
 
@@ -137,8 +155,9 @@ Use `create_or_update_validation_monitor` to update the monitor in place.
   replaces the monitor's configuration — fields you omit revert to tool defaults, they are NOT
   left untouched. The full config from Phase 1's `get_monitors(monitor_ids=[<uuid>],
   include_fields=["config"])` call is your source of truth: re-pass every field you want to
-  keep (the full alert_condition tree, schedule, table, audiences, notes, priority, tags, etc.)
-  alongside the ones you're changing.
+  keep (the full alert_condition tree, schedule, table, audiences, notes, priority, tags,
+  `event_rollup_count` / `event_rollup_until_changed` / `alert_grouping`, etc.) alongside the
+  ones you're changing. Omitting a rollup or grouping field clears it.
 - **Diff the preview against the original.** Before running `dry_run=False`, compare the
   rendered YAML returned in `result.yaml` against the original config — if anything you meant to
   preserve is missing or changed, fix the call before committing.
@@ -146,4 +165,4 @@ Use `create_or_update_validation_monitor` to update the monitor in place.
 - **IMPORTANT:** Always produce the full `alert_condition` tree, not just the changed node.
   The tool replaces the entire condition tree.
 - **NEVER** recommend condition changes without row-level evidence (TSA or breached rows) —
-  schedule changes are the only safe lever without it.
+  schedule or notification-rollup changes are the only safe levers without it.
