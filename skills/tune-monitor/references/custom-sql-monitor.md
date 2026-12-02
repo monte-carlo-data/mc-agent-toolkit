@@ -79,6 +79,33 @@ dialect:
 
 ---
 
+## Schedule tuning
+
+Change the schedule only when the monitor runs at the wrong rhythm for its data. Check the
+schedule type first:
+
+- **FIXED:** to run once a day after the data lands (for example, after a daily partition or
+  ETL job), set a daily interval and anchor its start time to that time of day.
+- **DYNAMIC (triggered by table or job updates):** if the trigger fires at the wrong rhythm
+  (for example, every 10 minutes when the data only changes daily), convert to FIXED with an
+  interval that matches how often the data changes. You lose the trigger link, so only do this
+  when the trigger genuinely doesn't predict when the data changes.
+- **Don't change the schedule** when the rhythm is right and the noise comes from somewhere
+  else, or when the monitor repeats on an unchanged breach. Never change the fallback interval
+  to reduce noise: it only caps staleness when triggers stop.
+
+---
+
+## Notification rollup (last resort)
+
+`event_rollup_until_changed=true` keeps the monitor running and detecting as-is, but notifies
+once per breach value and stays quiet until the value changes. It only helps when the value is
+identical run to run; a drifting value keeps notifying. Use it only when the evidence supports
+no other lever. A query that checks a fixed list of values (an `IN` / `NOT IN` list) breaching
+on a stable new value is never a rollup case: add the value to the list instead.
+
+---
+
 ## Applying changes
 
 Use `create_or_update_sql_monitor` to update the monitor in place.
@@ -103,8 +130,9 @@ Use `create_or_update_sql_monitor` to update the monitor in place.
   the monitor's configuration — fields you omit revert to tool defaults, they are NOT left
   untouched. The full config from Phase 1's `get_monitors(monitor_ids=[<uuid>],
   include_fields=["config"])` call is your source of truth: re-pass every field you want to
-  keep (sql, all alert_conditions, schedule, warehouse, audiences, notes, priority, tags, etc.)
-  alongside the ones you're changing.
+  keep (sql, all alert_conditions, schedule, warehouse, audiences, notes, priority, tags,
+  `event_rollup_count` / `event_rollup_until_changed` / `alert_grouping`, etc.) alongside the
+  ones you're changing. Omitting a rollup or grouping field clears it.
 - **Diff the preview against the original.** Before running `dry_run=False`, compare the
   rendered YAML returned in `result.yaml` against the original config — if anything you meant to
   preserve is missing or changed, fix the call before committing.
