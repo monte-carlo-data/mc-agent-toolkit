@@ -130,9 +130,11 @@ Use `create_or_update_sql_monitor` to update the monitor in place.
   the monitor's configuration — fields you omit revert to tool defaults, they are NOT left
   untouched. The full config from Phase 1's `get_monitors(monitor_ids=[<uuid>],
   include_fields=["config"])` call is your source of truth: re-pass every field you want to
-  keep (sql, all alert_conditions, schedule, warehouse, audiences, notes, priority, tags,
+  keep (sql, all alert_conditions with their `is_percentage_threshold` /
+  `percentage_baseline_sql`, schedule, warehouse, audiences, notes, priority, tags,
   `event_rollup_count` / `event_rollup_until_changed` / `alert_grouping`, etc.) alongside the
-  ones you're changing. Omitting a rollup or grouping field clears it.
+  ones you're changing. Omitting a rollup or grouping field clears it; omitting the percentage
+  fields turns percentage mode off.
 - **Diff the preview against the original.** Before running `dry_run=False`, compare the
   rendered YAML returned in `result.yaml` against the original config — if anything you meant to
   preserve is missing or changed, fix the call before committing.
