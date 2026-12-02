@@ -11,7 +11,7 @@ Extract these from the `get_monitors` config response for your Phase 2 analysis:
 - Segment field(s) (`segment_fields`)
 - WHERE condition (`where_condition`)
 - Aggregation bucket (`aggregate_by`: `hour`, `day`, `week`, `month`)
-- Aggregation time field (`aggregate_time_field`)
+- Time axis: `aggregate_time_field` (a column) or `aggregate_time_sql` (an expression)
 - Collection lag (`collection_lag_minutes`)
 
 ---
@@ -113,6 +113,12 @@ Use `create_or_update_metric_monitor` to update the monitor in place.
   include_fields=["config"])` call is your source of truth: re-pass every field you want to
   keep (schedule, audiences, segment_fields, where_condition, sensitivity, collection_lag_hours,
   notes, priority, tags, etc.) alongside the ones you're changing.
+- **CRITICAL: the time axis on an update.** Nothing is filled in on an update, and the write
+  replaces the whole config, so an axis you leave out is removed. If the monitor has a time
+  axis, re-pass it on every edit. If you are setting one, pass exactly one of
+  `aggregate_time_field` (a column) or `aggregate_time_sql` (an expression); they are mutually
+  exclusive. Pass `aggregate_by` in lowercase (`hour` / `day` / `week` / `month`) with it. If
+  the monitor has no axis and you aren't adding one, leave all three out.
 - **Diff the preview against the original.** Before running `dry_run=False`, compare the
   rendered YAML returned in `result.yaml` against the original config — if anything you meant to
   preserve is missing or changed, fix the call before committing.
