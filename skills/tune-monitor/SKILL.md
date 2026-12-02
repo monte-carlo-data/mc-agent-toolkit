@@ -61,6 +61,7 @@ them:
 | `tune_monitor` | Ask the tuning agent for a fresh analysis (`dry_run=true`, the default), or apply approved recommendations (`dry_run=false`, Phase 5) |
 | `get_monitor_report` | Fetch a monitor's alert history, incident details, and troubleshooting summaries |
 | `get_monitors` | Fetch monitor configuration (type, thresholds, schedule, segments) |
+| `get_breached_rows` | Read the stored sample of rows that failed a validation or SQL monitor's check (row-level evidence for validation condition changes) |
 | `create_or_update_metric_monitor` | Update a metric monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_sql_monitor` | Update a custom SQL monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_validation_monitor` | Update a validation monitor in place (pass `monitor_uuid`; used in Phase 5) |

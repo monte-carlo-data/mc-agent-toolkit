@@ -17,14 +17,17 @@ Extract these from the `get_monitors` config response for your Phase 2 analysis:
 
 ## Key constraint: limited incident detail
 
-Validation incidents only report **invalid row counts** — not what the rows contained. This
-fundamentally limits what you can recommend without troubleshooting analysis (TSA).
+Validation incidents only report **invalid row counts** — not what the rows contained. Condition
+changes need row-level evidence: a troubleshooting analysis (TSA) or the breached rows. Read the
+breached rows with `get_breached_rows(monitor_ids=[<uuid>])`; it returns the stored sample of
+failing rows. If it returns none (no sample stored, or the account opted out of sampling) or the
+tool isn't available, TSA is the only source.
 
-**Without TSA:** You cannot determine _why_ rows are invalid or whether the alert condition
-itself is too broad. Only schedule changes are safe to recommend.
+**Without row-level evidence:** You cannot determine _why_ rows are invalid or whether the alert
+condition itself is too broad. Only schedule changes are safe to recommend.
 
-**With TSA:** If troubleshooting analysis identifies specific values, patterns, or root causes
-for the invalid rows, you can recommend alert condition modifications.
+**With row-level evidence:** If TSA or the breached rows identify specific values, patterns, or
+root causes for the invalid rows, you can recommend alert condition modifications.
 
 ---
 
@@ -37,10 +40,10 @@ for the invalid rows, you can recommend alert condition modifications.
 
 ---
 
-## Alert condition modifications (requires troubleshooting analysis)
+## Alert condition modifications (requires row-level evidence)
 
-**IMPORTANT:** Do NOT recommend alert condition changes unless TSA is present and identifies the
-root cause of the invalid rows. Without knowing _what_ the invalid data looks like, condition
+**IMPORTANT:** Do NOT recommend alert condition changes unless TSA or the breached rows identify
+the root cause of the invalid rows. Without knowing _what_ the invalid data looks like, condition
 changes risk masking real issues.
 
 The alert condition is a FilterGroup tree. When tuning:
@@ -67,7 +70,7 @@ false positives:
 ### Tighten or loosen existing predicates
 
 - If a BINARY condition threshold is too tight (e.g., `greater_than 0` but 1-3 invalid rows
-  is normal) → loosen the threshold based on observed values from TSA.
+  is normal) → loosen the threshold based on observed values from TSA or the breached rows.
 - If a UNARY null check fires on a column that is legitimately nullable for certain record
   types → add an exclusion condition rather than removing the null check.
 
@@ -81,17 +84,18 @@ existing structure and only modify what's needed.
 
 ---
 
-## What NOT to recommend without TSA
+## What NOT to recommend without row-level evidence
 
 - Removing conditions from the alert condition tree
 - Changing predicate logic (e.g., `null` to `not_null`, `in_set` to different values)
 - Adding new conditions based on speculation about what the invalid data might look like
 
-If TSA is absent and the monitor is noisy, say so explicitly:
+If neither TSA nor breached rows are available and the monitor is noisy, say so explicitly:
 
-> This validation monitor is firing frequently, but without troubleshooting analysis I cannot
-> determine what the invalid rows contain. I can only recommend schedule changes. To enable
-> deeper tuning, run troubleshooting on recent incidents to identify the root cause.
+> This validation monitor is firing frequently, but without troubleshooting analysis or a sample
+> of the breached rows I cannot determine what the invalid rows contain. I can only recommend
+> schedule changes. To enable deeper tuning, run troubleshooting on recent incidents to identify
+> the root cause.
 
 ---
 
@@ -128,5 +132,5 @@ Use `create_or_update_validation_monitor` to update the monitor in place.
 - **CRITICAL:** The `alert_condition` must be a dict (JSON object), never a JSON-encoded string.
 - **IMPORTANT:** Always produce the full `alert_condition` tree, not just the changed node.
   The tool replaces the entire condition tree.
-- **NEVER** recommend condition changes without TSA evidence — schedule changes are the only
-  safe lever without it.
+- **NEVER** recommend condition changes without row-level evidence (TSA or breached rows) —
+  schedule changes are the only safe lever without it.
