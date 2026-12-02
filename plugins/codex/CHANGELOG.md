@@ -5,6 +5,22 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Codex will be do
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.3] - 2026-12-02
+
+### Changed
+
+- Tune monitor: when the tuning agent recommends nothing, the skill gives the agent's reason. It also explains what approving a `pause` (the monitor's table is gone) or a `monitor_sensitivity` change (lowers a whole table monitor one step) does.
+- Tune monitor: validation monitors accept the breached rows (`get_breached_rows`) as evidence for a condition change, alongside troubleshooting. A fixed allowed set that predates a stable new value is widened, not treated as a data defect.
+- Tune monitor: validation and SQL monitors that repeat on an unchanged breach get notification rollup as a last resort instead of a slower schedule. Schedule changes are kept for monitors that run at the wrong rhythm.
+- Tune monitor: a monitor that has breached since it was created gets a fix to its definition.
+- Tune monitor: when a trajectory monitor fires because an agent split a conversation across traces, the skill recommends a conversation-level evaluation monitor instead of loosening the rule.
+
+### Fixed
+
+- Tune monitor: unchanged-size explicit thresholds on table monitors are in seconds, with no lookback. The skill said minutes.
+- Tune monitor: a metric monitor's time axis is re-passed on every edit, so an update no longer drops it. Collection lag is `collection_lag_hours`.
+- Tune monitor: clearing the draft flag on agent metric and evaluation monitors does not unpause them. The skill said it did.
+
 ## [1.34.2] - 2026-11-30
 
 ### Fixed
