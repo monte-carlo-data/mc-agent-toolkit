@@ -242,6 +242,12 @@ Based on the analysis, produce a prioritized list of recommendations. For each r
 - Give the **specific config change** (use exact field names from the MC config schema)
 - Explain the **trade-off** (what signal might be lost)
 
+**A monitor that has breached since it was created** (on its first day, or every day since)
+most likely has a definition error, such as a value missing from an allowed set, a wrong
+threshold or an inverted condition. Recommend the smallest fix to its definition that matches
+the data the report shows. One or two incidents are enough for this fix, but not for
+sensitivity, schedule or rollup changes.
+
 **Check every change against the value you read in 2c.** Reading the configuration is the floor,
 not the point — a lever the monitor is already set to is not a recommendation, it is a report that
 the user's change did not take, and it costs them a second attempt at something already done.
