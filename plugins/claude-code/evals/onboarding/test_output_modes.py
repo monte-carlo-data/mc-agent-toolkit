@@ -313,6 +313,54 @@ class ModelComparisonFindingsTests(unittest.TestCase):
         self.assertIn("implicitDeny", body)
 
 
+class GlueAthenaAuthModesTests(unittest.TestCase):
+    """Glue and Athena connect with IAM assume role or IAM on the collection agent's own role
+    (YET-3901). `iam` with credentials Monte Carlo holds needs an AWS agent; a generic agent uses a
+    self-hosted secret whose `connect_args` has no role for the agent's own role."""
+
+    SKILL = ModelComparisonFindingsTests.SKILL
+    CONNECTION_INPUTS = ModelComparisonFindingsTests.CONNECTION_INPUTS
+
+    def section(self):
+        return self.CONNECTION_INPUTS.split("## Glue and Athena: authentication modes", 1)[1].split(
+            " ## Common mistakes ", 1)[0]
+
+    def test_skill_routes_glue_and_athena_to_the_modes_section(self):
+        self.assertIn("**Glue and Athena.**", self.SKILL)
+        self.assertIn("*Glue and Athena: authentication modes*", self.SKILL)
+
+    def test_typed_tools_take_auth_type(self):
+        section = self.section()
+        for value in ("`iam_assume_role`", "`iam`", 'auth_type="iam"'):
+            self.assertIn(value, section)
+        for tool in ("create_glue_credentials", "create_athena_credentials",
+                     "validate_glue_credentials", "update_athena_credentials"):
+            self.assertIn(tool, section)
+        self.assertIn('create_glue_credentials(auth_type="iam", aws_region="<region>")', section)
+
+    def test_iam_needs_an_aws_agent(self):
+        section = self.section()
+        self.assertIn("aws_iam_requires_agent", section)
+        self.assertIn("a generic agent reads only self-hosted credentials", section)
+
+    def test_secret_shape_and_athena_fields(self):
+        section = self.section()
+        self.assertIn('"connect_args"', section)
+        for key in ("aws_region", "assumable_role", "external_id", "ssl_options"):
+            self.assertIn(f"`{key}`", section)
+        self.assertIn("the Athena `workgroup` and `catalog` are NOT secret keys", section)
+        self.assertIn('connection_type="athena"', section)
+
+    def test_permissions_endpoints_and_propagation(self):
+        section = self.section()
+        for action in ("glue:GetCatalogs", "glue:GetDatabases", "athena:StartQueryExecution",
+                       "athena:ListWorkGroups", "s3:PutObject", "secretsmanager:GetSecretValue",
+                       "com.amazonaws.<region>.secretsmanager", "com.amazonaws.<region>.sts"):
+            self.assertIn(action, section)
+        self.assertIn("a test can fail for a short time right after the customer changes IAM",
+                      section)
+
+
 class BiConnectionTests(unittest.TestCase):
     """Tableau, Looker and Power BI connect through a BI container, not a warehouse."""
 

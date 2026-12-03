@@ -208,8 +208,8 @@ The LookML repository, on the same `looker` container as the Looker API connecti
 | Environment variable on the agent | `connection_type`, `env_var_name` | `kms_key_id` |
 | File on the agent | `connection_type`, `file_path` | |
 
-Add `bq_project_id` for BigQuery and `databricks_warehouse_id` for Databricks where the operation
-takes them. Then confirm the **secret's contents** carry every key the connection type needs,
+Add `bq_project_id` for BigQuery, `databricks_warehouse_id` for Databricks, and `workgroup` /
+`catalog` for Athena, where the operation takes them. Then confirm the **secret's contents** carry every key the connection type needs,
 below. The customer checks; do not ask to see the secret.
 
 ### Required keys inside a self-hosted secret
@@ -236,6 +236,7 @@ disagree, the page is right. Keys sit inside `connect_args` unless noted.
 | Starburst Galaxy | `host`, `user`, `password` | `port`, `catalog` |
 | Dremio | `token` (top level), `connect_args.location` | |
 | Motherduck | `connect_args` (`md:<database>?motherduck_token=<token>`) | |
+| Glue, Athena (one secret for both) | `connect_args` | `aws_region`, `assumable_role`, `external_id`, `ssl_options` (Glue); no `assumable_role` means the agent's own role. `workgroup` and `catalog` go on the credential, not in the secret. See *Glue and Athena: authentication modes* below. |
 | Salesforce CRM | token auth: `user`, `password`, `security_token`; or OAuth: `consumer_key`, `consumer_secret`, `domain` | |
 | Salesforce Data Cloud | `domain`, `client_id`, `client_secret` | |
 | Fivetran | `fivetran_api_key`, `fivetran_api_password` | |
@@ -268,6 +269,170 @@ built-in type.
 | Warehouse (custom warehouse connector) | `name`, `deployment_id`, `type` `custom-integration` | Reuse a warehouse on the type's deployment when one fits; the deployment from the type. |
 | Custom connector credentials | a self-hosted reference with `connection_type` set to the type's `id`; an environment variable name starting with `MCD_` | The customer, for the store and the reference; the type's `id` from discovery. None for push-only. |
 | Ingestion key (push-only) | exactly one of `etl_container_id` / `bi_container_id` | The push-only container this run created or reused. Created by the customer's CLI or Terraform step; only the key's id comes back. |
+
+## Glue and Athena: authentication modes
+
+Canonical customer documentation: https://docs.getmontecarlo.com/docs/glue (*Use the agent's IAM
+role*, *Generic agent: customer-managed credentials*), https://docs.getmontecarlo.com/docs/athena
+and the AWS Glue and Athena section of https://docs.getmontecarlo.com/docs/self-hosted-credentials.
+If a page and this section disagree, the page is right.
+
+Glue (metadata) and Athena (queries) connect with an IAM policy the customer controls. Neither
+carries a secret value: the inputs are a region, a role ARN and an External ID, never an access key.
+
+| Mode | `auth_type` (typed tools) | Who calls AWS | Choose it when |
+|---|---|---|---|
+| IAM assume role (default) | `iam_assume_role`, or left out | A role the customer creates with the policy, which Monte Carlo assumes | Monte Carlo connects from its cloud (no agent), or the catalog or workgroup is in another AWS account than the agent. |
+| IAM (agent's role) | `iam` | The IAM role the collection agent already runs as | The customer runs an AWS agent (or proxied AWS agent) and wants no role to assume: they attach the same policy to the agent's role. |
+
+- **CRITICAL: ask which mode; NEVER pick one.** Assume role is the product default, not a default
+  you may fill in for the customer. Ask once, with the table's "Choose it when" column, together
+  with the other missing inputs.
+- **IMPORTANT: the agent's role reads the Glue catalog and runs Athena in the agent's own AWS
+  account.** Data in another account needs the assume-role mode.
+
+### Where each mode works, and how to set it up through these tools
+
+| Deployment | IAM assume role | IAM (agent's role) |
+|---|---|---|
+| Monte Carlo cloud (no agent) | `create_glue_credentials` / `create_athena_credentials` with `assumable_role` | **Not available** |
+| AWS agent (Lambda), or proxied agent on AWS | `create_glue_credentials` / `create_athena_credentials` with `assumable_role`, or a self-hosted secret | `create_glue_credentials` / `create_athena_credentials` with `auth_type="iam"`, or a self-hosted secret with no `assumable_role` |
+| Generic agent (for example on Amazon ECS or EKS) | Self-hosted secret with `assumable_role` | Self-hosted secret with no `assumable_role` |
+
+- **CRITICAL: `auth_type="iam"` with credentials Monte Carlo holds works only on a deployment with
+  an AWS collection agent.** On Monte Carlo cloud and on a generic agent, the validate tools,
+  `create_connection` and an update that a connection there would pick up refuse it with 409
+  `aws_iam_requires_agent` (`AWS_IAM_REQUIRES_AGENT` in the UI's API). On Monte Carlo cloud, offer
+  assume role; on a generic agent, offer the self-hosted secret.
+- **IMPORTANT: a generic agent reads only self-hosted credentials**, for both modes. NEVER plan
+  `create_glue_credentials` or `create_athena_credentials` for a generic agent.
+- The Monte Carlo CLI (`montecarlo integrations add-glue` / `add-athena`) supports assume role
+  only: it requires `--role`. Do not emit it for the agent's role; use the tools above or the UI
+  connection form (**Authentication type** → **IAM (agent's role)**).
+
+### Typed tools (credentials Monte Carlo holds)
+
+| Tool | Arguments | Rules |
+|---|---|---|
+| `create_glue_credentials` | `auth_type?`, `assumable_role?`, `external_id?`, `aws_region?`, `ssl_ca_data?` | `iam_assume_role` (or no `auth_type`): `assumable_role` required, `external_id` when the trust policy requires one. `iam`: send neither `assumable_role` nor `external_id`. |
+| `create_athena_credentials` | `auth_type?`, `assumable_role?`, `external_id?`, `aws_region?`, `catalog?`, `workgroup?` | As for Glue. `catalog` defaults to `AwsDataCatalog`, `workgroup` to `primary`. |
+| `validate_glue_credentials`, `validate_athena_credentials` | the create's arguments plus `deployment_id` | Validate before creating, as for any credential. |
+| `update_glue_credentials`, `update_athena_credentials` | `credentials_id` plus the fields to change | `auth_type="iam"` removes the stored role and External ID; switching back to `iam_assume_role` needs an `assumable_role`. Leaving `auth_type` out keeps the current mode. |
+
+```text
+create_glue_credentials(auth_type="iam", aws_region="<region>")
+create_athena_credentials(auth_type="iam", aws_region="<region>", workgroup="<workgroup>")
+```
+
+`external_id` is the one in the customer's role trust policy, not the deployment's
+`aws_external_id`. `aws_region` left out means the deployment's own region.
+
+### Self-hosted secret (generic agent; optional on an AWS agent)
+
+One secret serves both the Glue and the Athena connection. The customer writes it; you describe the
+keys and never ask to see it.
+
+| Key | Required | Notes |
+|---|---|---|
+| `connect_args` | yes | Wraps the keys below. |
+| `aws_region` | no (recommended) | Region of the Glue catalog and Athena workgroup. Without it the agent uses its `AWS_REGION` environment variable, and the connection fails if that isn't set. |
+| `assumable_role` | no | ARN of a role for the agent to assume. **Leave it out to use the agent's own role.** |
+| `external_id` | no | The External ID in that role's trust policy. Only with `assumable_role`. |
+| `ssl_options` | no | Glue only: `{"ca_data": "<PEM text>"}` to check the AWS endpoint against a custom CA. |
+
+```json
+{
+  "connect_args": {
+    "aws_region": "<region>"
+  }
+}
+```
+
+To assume a role instead, add `"assumable_role": "arn:aws:iam::<account ID>:role/<role name>"` and,
+if the trust policy requires one, `"external_id": "<external ID>"`.
+
+- **CRITICAL: the Athena `workgroup` and `catalog` are NOT secret keys.** They are fields of the
+  Athena credential: pass them to the self-hosted create tool, for example
+  `create_aws_secrets_manager_credentials(connection_type="athena", aws_secret=…, workgroup=…, catalog=…)`.
+  Every self-hosted create and validate tool takes them. The Glue credential is a second
+  self-hosted credential, `connection_type="glue"`, on the same secret.
+- **IMPORTANT: the store's read grant.** With AWS Secrets Manager, the agent's role needs
+  `secretsmanager:GetSecretValue` on the secret (plus `kms:Decrypt` when the secret uses a
+  customer-managed KMS key), as in the output-modes grant section. Grant, then validate.
+- The `aws_region` and `assumable_role` arguments of `create_aws_secrets_manager_credentials`
+  locate and read the **secret**; they are not the Glue or Athena role. The Glue and Athena role
+  goes inside the secret.
+
+### IAM permissions, by connection
+
+Both modes use the same policy; it is attached to the assumed role for assume role, and to the
+agent's own role for IAM (agent's role) and for a secret with no `assumable_role`. Hand over the
+full policy from the docs pages (Glue: *Option 3*, Athena: *Creating an IAM role for Athena
+access*), with the customer's account, region, databases and buckets.
+
+| Connection | Actions |
+|---|---|
+| Glue | `glue:GetCatalogs`, `glue:GetDatabases`, `glue:GetTables`, `glue:GetTable`, `glue:GetPartitions`, `glue:GetPartition`, `glue:GetConnections`; `s3:ListBucket`, `s3:GetBucketLocation` on the data buckets |
+| Athena | `athena:StartQueryExecution`, `athena:StopQueryExecution`, `athena:GetQueryResults` on the workgroup; `athena:GetQueryExecution`, `athena:BatchGetQueryExecution`, `athena:ListQueryExecutions`, `athena:GetWorkGroup`, `athena:ListWorkGroups`, `athena:ListDatabases`; `glue:GetDatabases`, `glue:GetTables`, `glue:GetTable`, `glue:GetPartitions`, `glue:GetPartition`; `s3:GetObject`, `s3:ListBucket`, `s3:GetBucketLocation` on the data and results buckets; `s3:PutObject` on the results bucket |
+
+- **The agent's role**: the AWS agent's Lambda execution role; for a proxied AWS agent or a generic
+  agent on ECS, the **task role** (not the task execution role); on EKS, the service account's role
+  (not the node role); on EC2, the instance profile's role.
+- **IAM (agent's role) needs no trust policy, External ID or `MonteCarloData` tag.** Assume role
+  needs all of them as in https://docs.getmontecarlo.com/docs/creating-iam-roles; an agent on ECS or
+  EKS that assumes a role named in a secret also needs `sts:AssumeRole` on it in its own policy.
+- `glue:GetCatalogs` and the `catalog/*` resources let collection find federated and S3 Tables
+  catalogs; without them only the default catalog is collected. S3 Tables needs the add-on
+  permissions on the Glue page.
+
+### Private networking
+
+An agent in a VPC without internet access needs VPC endpoints with private DNS for
+`com.amazonaws.<region>.glue`, `com.amazonaws.<region>.athena` (Athena connections) and
+`com.amazonaws.<region>.s3`; `com.amazonaws.<region>.sts` only when a role is assumed (assume role,
+or `assumable_role` in a secret) or the agent gets its credentials through EKS IRSA; and
+`com.amazonaws.<region>.secretsmanager` for a secret in AWS Secrets Manager.
+
+### Glue and Athena checklist
+
+| Input | Required | Source |
+|---|---|---|
+| Mode | yes | Customer. |
+| Deployment, and whether it is an AWS agent, a generic agent or Monte Carlo cloud | yes | Discovery; it decides the route above. |
+| Region | recommended | Customer. |
+| Role ARN; External ID, or "none" | assume role | Customer. |
+| Athena workgroup and catalog | no (defaults `primary`, `AwsDataCatalog`) | Customer. |
+| Secret reference, and confirmation it holds `connect_args` | generic agent | Customer. |
+| The policy is on the right role; the endpoints exist | yes | The customer confirms; you hand over the policy. |
+
+### When validation fails
+
+The connection test checks permissions, not only sign-in: Glue checks metadata access; Athena
+checks metadata, query logs and query access. A missing permission fails with an `AccessDenied` that
+names the action (for example `glue:GetDatabases` or `athena:StartQueryExecution`). When the agent
+uses its own role, the error names `assumed-role/<agent role>/…`.
+
+| Message contains | Cause and fix |
+|---|---|
+| `aws_iam_requires_agent`, `AWS_IAM_REQUIRES_AGENT`, "Deployment has no AWS collection agent" | `auth_type="iam"` on Monte Carlo cloud or a generic agent. Use assume role, or the self-hosted secret on the generic agent. |
+| `AccessDenied` naming the agent's role | The policy is missing from the agent's role, is on the wrong role (task execution role, node role), or its account, region, workgroup, databases or buckets don't match. Or the data is in another account: use assume role. |
+| `AccessDenied` on `sts:AssumeRole` | Trust policy does not name the caller; External ID differs; `MonteCarloData` tag missing or has a value; the ECS/EKS agent's role lacks `sts:AssumeRole`. |
+| `ConnectTimeoutError`, `EndpointConnectionError` | A VPC endpoint above is missing. |
+
+- **IMPORTANT: a test can fail for a short time right after the customer changes IAM policies or
+  creates VPC endpoints**: usually seconds for a policy, a few minutes for a new endpoint. Wait,
+  then call the validate tool or `validate_connection` again before diagnosing further.
+
+### Common mistakes (Glue and Athena)
+
+- Offering `auth_type="iam"` on Monte Carlo cloud, or planning `create_glue_credentials` /
+  `create_athena_credentials` for a generic agent.
+- Sending `assumable_role` or `external_id` with `auth_type="iam"`.
+- Putting `workgroup` or `catalog` in the self-hosted secret instead of on the Athena credential.
+- Treating the Secrets Manager tool's `assumable_role` as the Glue role.
+- Emitting `montecarlo integrations add-glue` / `add-athena` without `--role` for the agent's role.
+- Attaching the policy to the ECS task execution role or the EKS node role.
+- Asking for an AWS access key or secret: neither mode uses one.
 
 ## Common mistakes
 
