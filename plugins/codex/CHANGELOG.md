@@ -5,6 +5,12 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Codex will be do
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.4] - 2026-12-03
+
+### Changed
+
+- Onboarding: Redshift covers three authentication modes: username and password, IAM (the agent's own role) and IAM assume role. The connection-inputs reference says which mode works on which deployment, the self-hosted secret's `connect_args` keys for IAM, the IAM action per target (provisioned with or without a database user, Serverless), the assume-role trust and External ID, creating the `IAMR:<role name>` user double-quoted, the region and cluster or workgroup that PrivateLink and custom hosts need, the minimum agent versions (1.15.2, generic 0.6.1) and the validation errors. Monte Carlo-held IAM credentials are not offered through the typed tools yet: the skill routes IAM to a self-hosted secret or the UI connection form.
+
 ## [1.34.3] - 2026-12-02
 
 ### Changed

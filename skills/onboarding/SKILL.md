@@ -426,6 +426,17 @@ that section's self-hosted table lists. A Looker instance takes the API client (
 when the customer wants it, the LookML repository (`looker-git-clone`): two credentials, two
 connections, one container.
 
+**Redshift.** Ask which of three modes the customer wants: username and password, IAM (the agent's
+own role) or IAM assume role (a role the customer creates). The mode, together with the deployment,
+decides the route; the connection-inputs reference, *Redshift: authentication modes*, has the table
+of what works where, the secret's keys, the IAM permissions per target and the database user. In
+short: password follows the usual managed or self-hosted path. An IAM mode goes through a
+self-hosted secret whose `connect_args` sets `auth_type` (any collection agent, and the only route
+on a generic agent), or through the UI connection form when Monte Carlo should hold the settings
+(the only route for IAM assume role without an agent). IAM itself needs an agent. The managed
+Redshift operation does not take the IAM fields yet, so never emit it for an IAM mode.
+<!-- YET-3893: update this paragraph when the typed API takes Redshift IAM fields. -->
+
 ## Step 3: The warehouse, or the BI container
 
 For a Tableau, Looker or Power BI connection, skip to *3b*. Every other connection goes on a
@@ -513,7 +524,9 @@ validation has `passed: true`; it does not when any has `passed: false`.
   connection-inputs checklist; the agent cannot read the secret (IAM
   grant, service-account role or Key Vault policy missing); the warehouse user lacks the grants in
   the connector's docs page; the network path is missing (Monte Carlo's IPs not allowlisted for the
-  cloud node, or the agent's VPC has no route to the warehouse). After the fix, call
+  cloud node, or the agent's VPC has no route to the warehouse). For a Redshift IAM mode, read the
+  `validate_connection` result (the other validations then show a generic internal error) and
+  match it in the connection-inputs reference, *Redshift: authentication modes*. After the fix, call
   `validate_connection` again; a new run is needed, and the connection itself does not change.
 - **Validate call refused as rate limited**: the account already has the maximum of 10 validation runs in
   progress. Do not start more. Finish reading the runs this session started, then try again a

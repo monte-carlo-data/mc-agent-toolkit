@@ -342,3 +342,58 @@ class BiConnectionTests(unittest.TestCase):
         self.assertIn("bi_container_id = montecarlo_bi_container.", self.OUTPUT_MODES)
         self.assertIn("montecarlo credentials create tableau", self.OUTPUT_MODES)
         self.assertIn("--password-prompt", self.OUTPUT_MODES)
+
+
+class RedshiftAuthModesTests(unittest.TestCase):
+    """Redshift connects with a password, IAM (the agent's own role) or IAM assume role (YET-3892).
+    The managed Redshift operation takes only a user and password until YET-3893, so IAM goes
+    through a self-hosted secret or the UI, and the guidance must say what each mode needs."""
+
+    SKILL = ModelComparisonFindingsTests.SKILL
+    CONNECTION_INPUTS = ModelComparisonFindingsTests.CONNECTION_INPUTS
+
+    def section(self):
+        return self.CONNECTION_INPUTS.split("## Redshift: authentication modes", 1)[1].split(
+            "\n## ", 1)[0]
+
+    def test_skill_routes_redshift_to_the_modes_section(self):
+        self.assertIn("**Redshift.**", self.SKILL)
+        self.assertIn("*Redshift: authentication modes*", self.SKILL)
+
+    def test_password_secret_keys_are_unchanged(self):
+        self.assertIn("| Redshift, password | `host`, `dbname`, `port`, `user`, `password` |",
+                      self.CONNECTION_INPUTS)
+
+    def test_three_modes_and_the_secret_shape(self):
+        section = self.section()
+        for value in ("`password`", "`iam`", "`iam_assume_role`"):
+            self.assertIn(value, section)
+        for key in ("host", "port", "dbname", "auth_type", "aws_region", "cluster_identifier",
+                    "workgroup_name", "db_user", "assumable_role", "external_id"):
+            self.assertIn(f'"{key}"' if key != "workgroup_name" else f"`{key}`", section)
+        self.assertIn('"connect_args"', section)
+
+    def test_managed_iam_is_not_offered_until_the_typed_api_takes_it(self):
+        section = self.section()
+        self.assertIn("Monte Carlo-held IAM credentials cannot be created through these tools yet",
+                      section)
+        self.assertIn("YET-3893", section)
+        self.assertIn("YET-3893", self.SKILL)
+        self.assertIn("REDSHIFT_IAM_REQUIRES_AGENT", section)
+
+    def test_iam_permissions_per_target(self):
+        section = self.section()
+        for action in ("redshift:GetClusterCredentials`", "redshift:GetClusterCredentialsWithIAM",
+                       "redshift-serverless:GetCredentials", "sts:AssumeRole", "MonteCarloData",
+                       "sts:ExternalId"):
+            self.assertIn(action, section)
+
+    def test_iamr_user_is_double_quoted(self):
+        self.assertIn('CREATE USER "IAMR:MyRedshiftRole" PASSWORD DISABLE;', self.section())
+
+    def test_private_hosts_and_agent_versions(self):
+        section = self.section()
+        self.assertIn("PrivateLink", section)
+        self.assertIn("**1.15.2**", section)
+        self.assertIn("**0.6.1**", section)
+        self.assertIn("montecarlodata/agent:0.6.1-generic", section)

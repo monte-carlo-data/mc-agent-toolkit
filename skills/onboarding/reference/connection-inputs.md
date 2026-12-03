@@ -222,7 +222,8 @@ disagree, the page is right. Keys sit inside `connect_args` unless noted.
 | Snowflake | `user`, `private_key` (decrypted PKCS#8 body, no BEGIN/END lines), `account` | `warehouse` (**in practice**, as above) |
 | BigQuery | `type`, `project_id`, `private_key_id`, `private_key`, `client_email`, `client_id`, `auth_uri`, `token_uri`, `auth_provider_x509_cert_url`, `client_x509_cert_url` (the service-account key file) | also pass `bq_project_id` on the credential |
 | Databricks | the page marks no key required; ask which auth method the customer uses and confirm its keys: `databricks_workspace_url` with `databricks_token`, or with `databricks_client_id` + `databricks_client_secret` (plus `azure_tenant_id`, `azure_workspace_resource_id` on Azure) | the SQL warehouse id goes on the credential, not in the secret |
-| Redshift | `host`, `dbname`, `port`, `user`, `password` | `autocommit` |
+| Redshift, password | `host`, `dbname`, `port`, `user`, `password` | `autocommit`; `auth_type` left out or `password` |
+| Redshift, IAM (`auth_type` `iam` or `iam_assume_role`) | `host`, `dbname`, `auth_type`, `aws_region`, exactly one of `cluster_identifier` / `workgroup_name`; `assumable_role` with `iam_assume_role` | `port`, `db_user`, `external_id`, `duration_seconds`. See *Redshift: authentication modes* below. |
 | Postgres | `dbname`, `user`, `password`, `host`, `port` | |
 | MySQL | `host`, `port`, `user`, `password` | none: MySQL has no `database` key; schemas are discovered |
 | SQL Server, Azure SQL Database, Azure Dedicated SQL Pool | `connect_args` (a connection string) | `login_timeout`, `query_timeout` (`query_timeout_in_seconds` for SQL Server) |
@@ -255,6 +256,213 @@ For a type not listed, read its section on that page and apply the same rule bef
 A **custom connector** type is not on that page: the keys are whatever the customer's connector
 reads. Ask the customer to confirm the secret carries them; do not guess them from a similar
 built-in type.
+
+## Redshift: authentication modes
+
+Canonical customer documentation: https://docs.getmontecarlo.com/docs/redshift-iam-authentication
+and the Redshift section of https://docs.getmontecarlo.com/docs/self-hosted-credentials. If a page
+and this section disagree, the page is right.
+
+Redshift connects in one of three modes. With either IAM mode the agent gets temporary database
+credentials from AWS each time it connects, so no database password exists anywhere.
+
+| Mode | `auth_type` in a secret | Who signs in to Redshift | Choose it when |
+|---|---|---|---|
+| Username and password | left out, or `password` | A Redshift user with a password | The customer doesn't want IAM. Works on every deployment. |
+| IAM | `iam` | The IAM role the agent runs as | The agent runs in the customer's AWS account and its role can be granted Redshift access. |
+| IAM assume role | `iam_assume_role` | A role the customer creates, which the caller assumes | Monte Carlo connects from its cloud (no agent), or the customer wants Redshift access on a role separate from the agent's own, for example in another AWS account. |
+
+- **CRITICAL: ask which mode; NEVER pick one.** Password is the product default, not a default you
+  may fill in for the customer. Ask once, with the table's "Choose it when" column, together with
+  the other missing inputs.
+- **IMPORTANT: an IAM mode carries no secret value**, but the inputs (role ARN, External ID,
+  cluster, database user) still come from the customer, never from the examples here.
+
+### Where each mode works, and how to set it up through these tools today
+
+| Deployment | Password | IAM | IAM assume role |
+|---|---|---|---|
+| Monte Carlo cloud (no agent) | Managed credentials (CLI or Terraform step) | **Not available** | Connection form in the UI only |
+| AWS agent (Lambda), or proxied agent on AWS | Managed credentials, or a self-hosted secret | Self-hosted secret, or the connection form in the UI | Self-hosted secret, or the connection form in the UI |
+| Generic agent (for example on Amazon ECS or EKS) | Self-hosted secret | Self-hosted secret | Self-hosted secret |
+
+<!-- YET-3893: when the typed REST API v2 (and the MCP, CLI and Terraform operations generated from
+it) accepts the Redshift IAM fields for Monte Carlo-held credentials, replace "connection form in
+the UI only" and "or the connection form in the UI" above, and the first rule below, with that
+operation. Check `list_connection_types` and reference/api/credentials.md for it first. -->
+
+- **CRITICAL: Monte Carlo-held IAM credentials cannot be created through these tools yet.** The
+  managed Redshift operation (`montecarlo credentials create redshift`, its Terraform resource, the
+  REST API) takes only a user and password today. NEVER emit it with IAM flags or arguments that
+  `--help` or the provider schema does not list. For IAM or IAM assume role, offer instead:
+  - with a collection agent (AWS or generic): a self-hosted secret whose `connect_args` sets
+    `auth_type`, below, registered with a `create_<store>_credentials` tool as for any self-hosted
+    type;
+  - with no agent, or when the customer wants Monte Carlo to hold the settings: the connection form
+    in the UI (Settings → Integrations → Add → Amazon Redshift → **Authentication type**). Hand that
+    step off, then continue with the warehouse and connection checks once it exists.
+- **CRITICAL: IAM (the agent's own role) is never available without an agent.** On Monte Carlo
+  cloud, and with Monte Carlo-held credentials on a generic agent, the API refuses it with
+  `REDSHIFT_IAM_REQUIRES_AGENT`. Offer IAM assume role on Monte Carlo cloud, or the self-hosted
+  secret on a generic agent.
+- **IMPORTANT: a generic agent accepts only self-hosted credentials**, for every Redshift mode.
+  Monte Carlo-held Redshift credentials on a generic agent fail validation with "Only self-hosted
+  credentials are supported".
+- **IMPORTANT: minimum agent versions for IAM.** AWS agent (and proxied agent) **1.15.2**; generic
+  agent **0.6.1** (image `montecarlodata/agent:0.6.1-generic`). Check the reused deployment's agent
+  version in discovery. An older agent fails the connection test with a message to upgrade it.
+
+### Self-hosted secret for IAM
+
+The secret's `connect_args`, for either IAM mode. The customer writes it; you describe the keys and
+never ask to see the secret.
+
+| Key | Required | Notes |
+|---|---|---|
+| `host` | yes | Any host, including PrivateLink and Redshift-managed VPC endpoint hosts. |
+| `port` | no | Defaults to `5439`. |
+| `dbname` | yes | The database to connect to. |
+| `auth_type` | yes, for IAM | `iam` or `iam_assume_role`, lowercase (values are case-sensitive). |
+| `aws_region` | yes, for IAM | The region of the cluster or workgroup. |
+| `cluster_identifier` | exactly one of these two | Provisioned cluster identifier. |
+| `workgroup_name` | exactly one of these two | Redshift Serverless workgroup name. |
+| `db_user` | no | Provisioned only: an existing database user to sign in as. Leave it out to sign in as the IAM role (`IAMR:<role name>`). Ignored on Serverless. |
+| `assumable_role` | yes, for `iam_assume_role` | ARN of the role the agent assumes. **Must be absent with `iam`**: the agent rejects `iam` plus `assumable_role`. |
+| `external_id` | no | Only with `iam_assume_role`: the External ID in the assumed role's trust policy. |
+| `duration_seconds` | no | Lifetime of the temporary database password, 900-3600 (AWS default 900). It does not set the role session's lifetime. |
+
+```json
+{
+  "connect_args": {
+    "host": "<host>",
+    "port": "5439",
+    "dbname": "<database>",
+    "auth_type": "iam_assume_role",
+    "aws_region": "<region>",
+    "cluster_identifier": "<cluster identifier>",
+    "db_user": "<existing database user, or leave the key out>",
+    "assumable_role": "arn:aws:iam::<account ID>:role/<role name>",
+    "external_id": "<external ID, or leave the key out>"
+  }
+}
+```
+
+- **CRITICAL: with a self-hosted secret, `aws_region` and `cluster_identifier` or
+  `workgroup_name` are always required**, even for a standard Redshift host: Monte Carlo does not
+  read them from the host of a secret it never sees.
+- **IMPORTANT: write every value as a JSON string**, including all-digit ones such as an External ID
+  that is an AWS account ID.
+- With an IAM `auth_type`, `user` and `password` in the secret are ignored.
+- The agent caches a secret's value for up to 5 minutes: after the customer edits the secret, wait
+  that long before validating again.
+
+### IAM permissions, by target
+
+The role that calls Redshift is the agent's own role for **IAM** (the AWS agent's Lambda execution
+role; the ECS task role; the role bound to the EKS service account), and the assumed role for
+**IAM assume role**. It needs the one action matching the target:
+
+| Target | Database user | Action the agent calls | Resource(s) | Signs in as |
+|---|---|---|---|---|
+| Provisioned cluster | set (`db_user`, or **Database user** in the UI) | `redshift:GetClusterCredentials` | `arn:aws:redshift:<region>:<account>:dbuser:<cluster>/<db user>` and `arn:aws:redshift:<region>:<account>:dbname:<cluster>/<database>` | that existing user |
+| Provisioned cluster | empty | `redshift:GetClusterCredentialsWithIAM` | `arn:aws:redshift:<region>:<account>:dbname:<cluster>/<database>` | `IAMR:<role name>` |
+| Redshift Serverless | ignored | `redshift-serverless:GetCredentials` | `arn:aws:redshift-serverless:<region>:<account>:workgroup/<workgroup ID>` (the ID, not the name) | `IAMR:<role name>` |
+
+- `redshift:CreateClusterUser` and `redshift:JoinGroup` are not needed: the agent does not ask
+  Redshift to create the user or add it to groups.
+- **IMPORTANT: on an AWS agent deployed with Monte Carlo's Terraform module, add the policy to the
+  execution role as an inline policy** (`aws_iam_role_policy` on the module's
+  `mcd_agent_execution_role` output). The module manages the role's attached managed policies
+  exclusively, so its next apply detaches a managed policy the customer attached.
+
+### IAM assume role: the role and its trust
+
+1. The customer creates the role and attaches the policy above.
+2. Its trust policy names the caller: the agent's own role by ARN, or, on Monte Carlo cloud, Monte
+   Carlo's collector as in https://docs.getmontecarlo.com/docs/creating-iam-roles.
+3. Optional, recommended across accounts: an External ID, as an `sts:ExternalId` condition in the
+   trust policy. The same value goes in `external_id` (or **External ID** in the UI); both set or
+   both empty.
+4. The `MonteCarloData` tag with an empty value. The AWS agent from Monte Carlo's CloudFormation
+   template or Terraform module may only assume roles carrying it, except a role in the agent's own
+   account whose trust policy names the agent's execution role ARN. Adding it is always safe.
+5. An agent on ECS or EKS (generic, or proxied on AWS) also needs `sts:AssumeRole` on the role in its
+   own role's policy; Monte Carlo's ECS template does not grant it. The AWS agent's execution role
+   already allows it on roles tagged `MonteCarloData`.
+
+### Database user and grants
+
+The Redshift user Monte Carlo signs in as needs the same grants as a password user
+(https://docs.getmontecarlo.com/docs/redshift, *Creating a service account*).
+
+- With a database user (provisioned): `CREATE USER <user> PASSWORD DISABLE;`, then the grants.
+- Without one, and always on Serverless, the user is `IAMR:<role name>`: the agent's role for IAM,
+  the assumed role for IAM assume role. Redshift creates it on first sign-in with no privileges, so
+  the customer creates it ahead of time and grants it access.
+- **CRITICAL: double-quote the `IAMR:` user in every statement, with the role name exactly as in
+  IAM**: `CREATE USER "IAMR:MyRedshiftRole" PASSWORD DISABLE;`. Unquoted, Redshift keeps the
+  `IAMR:` prefix but lowercases the rest, so a mixed-case role name gets a user it never signs in
+  as.
+
+### PrivateLink and custom hosts
+
+Monte Carlo reads the region and the cluster or workgroup only from a standard host
+(`<cluster>.<id>.<region>.redshift.amazonaws.com`, or
+`<workgroup>.<account ID>.<region>.redshift-serverless.amazonaws.com`), and only for credentials it
+holds. For PrivateLink, custom DNS and Redshift-managed VPC endpoint hosts, the **Cluster
+identifier** or **Workgroup name**, and the **AWS region**, must be given explicitly (in the UI under
+**Advanced — cluster overrides**; in a self-hosted secret they are always required). Ask for them;
+NEVER parse them out of a non-standard host.
+
+An agent without internet access also needs interface VPC endpoints, with private DNS, for
+`com.amazonaws.<region>.redshift` (provisioned) or `com.amazonaws.<region>.redshift-serverless`, and
+`com.amazonaws.<region>.sts` for IAM assume role, in the cluster's or workgroup's region.
+
+### Redshift checklist
+
+| Input | Required | Source |
+|---|---|---|
+| Mode | yes | Customer. |
+| Target: provisioned cluster or Serverless | yes | Customer. |
+| Host, database | yes | Customer. Port only when not 5439. |
+| Region, and cluster identifier or workgroup name | IAM: always in a secret; in the UI for non-standard hosts | Customer. |
+| Database user, or "connect as the role" | IAM, provisioned | Customer; then the matching action above. |
+| Role ARN; External ID, or "none" | IAM assume role | Customer. |
+| The calling role has the action; the database user exists with grants | IAM | The customer confirms; you hand over the policy and SQL. |
+| Agent version | IAM | Discovery. |
+
+### When an IAM connection fails validation
+
+Only the connection check (`validate_connection`; "Connect to Redshift" in the UI) shows the
+specific error, after "Could not connect to Redshift."; the other checks then show "An internal
+error has occurred during validation". Read that one. The agent's own logs redact these lines.
+
+| Message contains | Cause and fix |
+|---|---|
+| `REDSHIFT_IAM_REQUIRES_AGENT`, "IAM authentication requires an AWS agent deployment" | IAM on Monte Carlo cloud or with Monte Carlo-held credentials on a generic agent. Use IAM assume role, or a self-hosted secret on the agent. |
+| `redshift:GetClusterCredentials failed: AccessDenied`, `GetClusterCredentialsWithIAM failed: AccessDenied`, `redshift-serverless:GetCredentials failed: AccessDeniedException` | The calling role lacks that action, or the resource ARN does not match region, account, cluster or workgroup ID, database or database user. On Monte Carlo cloud it reads "Unable to get temporary Redshift credentials from AWS (assume role, then …)". |
+| `sts:AssumeRole failed: AccessDenied` | Trust policy does not name the caller; External ID differs; `MonteCarloData` tag missing (AWS agent, other account); ECS/EKS agent role lacks `sts:AssumeRole`. |
+| "can't derive the cluster or workgroup from host" | Non-standard host: set cluster identifier or workgroup name, and region. |
+| "Agent needs to be upgraded", "doesn't support Redshift IAM authentication", or "…has no password" with `auth_type` set | Agent below the minimum version. |
+| "'assumable_role' is only used with auth_type 'iam_assume_role'" | Remove `assumable_role`, or switch to `iam_assume_role`. |
+| "unsupported 'auth_type'" | Use `password`, `iam` or `iam_assume_role`, lowercase. |
+| "'aws_region' is required", "exactly one of 'cluster_identifier' … or 'workgroup_name' …", "'assumable_role' is required with auth_type 'iam_assume_role'" | Add the key to the secret; wait up to 5 minutes for the agent's cache. |
+| `ConnectTimeoutError`, `EndpointConnectionError` | The agent cannot reach an AWS API: add the interface VPC endpoints above. |
+| Sign-in passes, permission checks fail | The database user lacks grants; for `IAMR:<role name>`, grant to the double-quoted name. |
+
+### Common mistakes (Redshift)
+
+- Emitting `montecarlo credentials create redshift` or a Terraform resource with IAM flags or
+  arguments that do not exist, instead of the self-hosted secret or the UI.
+- Offering IAM on Monte Carlo cloud. Only IAM assume role works there.
+- Creating Monte Carlo-held Redshift credentials for a generic agent.
+- A secret with `"auth_type": "iam"` and an `assumable_role`: rejected before any AWS call.
+- Leaving `aws_region` or the cluster identifier / workgroup name out of a secret because the host
+  is standard.
+- Granting `redshift:GetClusterCredentials` when no database user is set (that needs
+  `GetClusterCredentialsWithIAM`), or a workgroup ARN with the name instead of the ID.
+- Creating `IAMR:<role name>` unquoted for a mixed-case role.
+- Setting a `db_user` on Serverless and expecting Monte Carlo to sign in as it.
 
 ## Warehouse and connection inputs
 
