@@ -355,10 +355,29 @@ class GlueAthenaAuthModesTests(unittest.TestCase):
         section = self.section()
         for action in ("glue:GetCatalogs", "glue:GetDatabases", "athena:StartQueryExecution",
                        "athena:ListWorkGroups", "s3:PutObject", "secretsmanager:GetSecretValue",
-                       "com.amazonaws.<region>.secretsmanager", "com.amazonaws.<region>.sts"):
+                       "com.amazonaws.<region>.secretsmanager"):
             self.assertIn(action, section)
         self.assertIn("a test can fail for a short time right after the customer changes IAM",
                       section)
+
+    def test_api_supports_iam_even_where_a_page_says_ui_only(self):
+        self.assertIn("The REST API v2 and the MCP tools take `auth_type=\"iam\"`",
+                      self.CONNECTION_INPUTS)
+
+    def test_cli_auth_type_is_version_dependent(self):
+        section = self.section()
+        self.assertIn("only in versions that include `--auth-type`", section)
+        self.assertIn("NEVER emit a flag that `--help` does not list", section)
+
+    def test_assumable_role_alone_switches_an_iam_credential(self):
+        self.assertIn("an `assumable_role` alone switches an `iam` credential to "
+                      "`iam_assume_role`", self.section())
+
+    def test_assume_role_uses_the_global_sts_endpoint(self):
+        section = self.section()
+        self.assertIn("global STS endpoint `sts.amazonaws.com`, not a regional one", section)
+        self.assertNotIn("com.amazonaws.<region>.sts", section.replace(
+            "A regional `com.amazonaws.<region>.sts` endpoint does not cover", ""))
 
 
 class BiConnectionTests(unittest.TestCase):

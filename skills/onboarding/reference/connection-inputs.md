@@ -275,7 +275,10 @@ built-in type.
 Canonical customer documentation: https://docs.getmontecarlo.com/docs/glue (*Use the agent's IAM
 role*, *Generic agent: customer-managed credentials*), https://docs.getmontecarlo.com/docs/athena
 and the AWS Glue and Athena section of https://docs.getmontecarlo.com/docs/self-hosted-credentials.
-If a page and this section disagree, the page is right.
+If a page and this section disagree, the page is right, with one exception: where a page says the
+agent's-role option is set up in the UI only, it is out of date. The REST API v2 and the MCP tools
+take `auth_type="iam"` (`create_glue_credentials`, `create_athena_credentials`, their validate and
+update tools), so use them as this section describes.
 
 Glue (metadata) and Athena (queries) connect with an IAM policy the customer controls. Neither
 carries a secret value: the inputs are a region, a role ARN and an External ID, never an access key.
@@ -306,8 +309,11 @@ carries a secret value: the inputs are a region, a role ARN and an External ID, 
   assume role; on a generic agent, offer the self-hosted secret.
 - **IMPORTANT: a generic agent reads only self-hosted credentials**, for both modes. NEVER plan
   `create_glue_credentials` or `create_athena_credentials` for a generic agent.
-- The Monte Carlo CLI (`montecarlo integrations add-glue` / `add-athena`) supports assume role
-  only: it requires `--role`. Do not emit it for the agent's role; use the tools above or the UI
+- The Monte Carlo CLI (`montecarlo integrations add-glue` / `add-athena`) takes the agent's role
+  only in versions that include `--auth-type`: `--auth-type iam` with no `--role` or
+  `--external-id`. Older versions require `--role` (assume role only). Before emitting
+  `--auth-type`, have the customer check that `montecarlo integrations add-glue --help` lists it;
+  NEVER emit a flag that `--help` does not list. Without it, use the tools above or the UI
   connection form (**Authentication type** → **IAM (agent's role)**).
 
 ### Typed tools (credentials Monte Carlo holds)
@@ -317,7 +323,7 @@ carries a secret value: the inputs are a region, a role ARN and an External ID, 
 | `create_glue_credentials` | `auth_type?`, `assumable_role?`, `external_id?`, `aws_region?`, `ssl_ca_data?` | `iam_assume_role` (or no `auth_type`): `assumable_role` required, `external_id` when the trust policy requires one. `iam`: send neither `assumable_role` nor `external_id`. |
 | `create_athena_credentials` | `auth_type?`, `assumable_role?`, `external_id?`, `aws_region?`, `catalog?`, `workgroup?` | As for Glue. `catalog` defaults to `AwsDataCatalog`, `workgroup` to `primary`. |
 | `validate_glue_credentials`, `validate_athena_credentials` | the create's arguments plus `deployment_id` | Validate before creating, as for any credential. |
-| `update_glue_credentials`, `update_athena_credentials` | `credentials_id` plus the fields to change | `auth_type="iam"` removes the stored role and External ID; switching back to `iam_assume_role` needs an `assumable_role`. Leaving `auth_type` out keeps the current mode. |
+| `update_glue_credentials`, `update_athena_credentials` | `credentials_id` plus the fields to change | `auth_type="iam"` removes the stored role and External ID; switching back to `iam_assume_role` needs an `assumable_role`. Leaving `auth_type` out keeps the current mode only when no `assumable_role` is sent: an `assumable_role` alone switches an `iam` credential to `iam_assume_role`. |
 
 ```text
 create_glue_credentials(auth_type="iam", aws_region="<region>")
@@ -389,9 +395,15 @@ access*), with the customer's account, region, databases and buckets.
 
 An agent in a VPC without internet access needs VPC endpoints with private DNS for
 `com.amazonaws.<region>.glue`, `com.amazonaws.<region>.athena` (Athena connections) and
-`com.amazonaws.<region>.s3`; `com.amazonaws.<region>.sts` only when a role is assumed (assume role,
-or `assumable_role` in a secret) or the agent gets its credentials through EKS IRSA; and
-`com.amazonaws.<region>.secretsmanager` for a secret in AWS Secrets Manager.
+`com.amazonaws.<region>.s3`, and `com.amazonaws.<region>.secretsmanager` for a secret in AWS
+Secrets Manager.
+
+- **IMPORTANT: for Glue and Athena, the agent assumes a role (assume role, or `assumable_role` in a
+  secret) through the default, global STS endpoint `sts.amazonaws.com`, not a regional one.** A
+  regional `com.amazonaws.<region>.sts` endpoint does not cover that call, so an agent with no path
+  to `sts.amazonaws.com` times out assuming the role. NEVER tell the customer a regional STS
+  endpoint fixes it; on a fully private network, prefer the agent's own role, which needs no
+  `sts:AssumeRole` call.
 
 ### Glue and Athena checklist
 
@@ -417,7 +429,7 @@ uses its own role, the error names `assumed-role/<agent role>/…`.
 | `aws_iam_requires_agent`, `AWS_IAM_REQUIRES_AGENT`, "Deployment has no AWS collection agent" | `auth_type="iam"` on Monte Carlo cloud or a generic agent. Use assume role, or the self-hosted secret on the generic agent. |
 | `AccessDenied` naming the agent's role | The policy is missing from the agent's role, is on the wrong role (task execution role, node role), or its account, region, workgroup, databases or buckets don't match. Or the data is in another account: use assume role. |
 | `AccessDenied` on `sts:AssumeRole` | Trust policy does not name the caller; External ID differs; `MonteCarloData` tag missing or has a value; the ECS/EKS agent's role lacks `sts:AssumeRole`. |
-| `ConnectTimeoutError`, `EndpointConnectionError` | A VPC endpoint above is missing. |
+| `ConnectTimeoutError`, `EndpointConnectionError` | A VPC endpoint above is missing, or, when a role is assumed, the agent cannot reach the global `sts.amazonaws.com`. |
 
 - **IMPORTANT: a test can fail for a short time right after the customer changes IAM policies or
   creates VPC endpoints**: usually seconds for a policy, a few minutes for a new endpoint. Wait,
