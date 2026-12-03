@@ -113,7 +113,7 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 
 ## `create_athena_credentials`: Create Athena credentials
 
-Store the IAM role Monte Carlo assumes to run Athena queries, as credentials for an athena connection. Takes `assumable_role`, the ARN of a role in the customer's AWS account that the deployment assumes, plus `external_id` when the role's trust policy requires one and `aws_region`. `catalog` and `workgroup` are optional and default to AwsDataCatalog and primary. Athena needs no secret. Then call create_connection on a data-lake warehouse, usually the one with the glue connection. Refused once the account holds its limit of credentials.
+Store how Monte Carlo runs Athena queries, as credentials for an athena connection. Takes `auth_type`, `aws_region` and the role fields. With `auth_type` `iam_assume_role` (the default), send `assumable_role`, the ARN of a role in the customer's AWS account that the deployment assumes, plus `external_id` when the role's trust policy requires one. Use `auth_type` `iam`, with no `assumable_role` or `external_id`, when the customer attached the permissions to the collection agent's own AWS role. `iam` works only on a deployment with an AWS collection agent: create_connection and the validates refuse it on any other deployment, including the one Monte Carlo hosts and one with a generic agent. A generic agent reads only self-hosted credentials. `catalog` and `workgroup` are optional and default to AwsDataCatalog and primary. Athena needs no secret. Then call create_connection on a data-lake warehouse, usually the one with the glue connection. Refused once the account holds its limit of credentials.
 
 - **Effect:** creates; repeating it creates again.
 - **Pairs with:** `update_athena_credentials`, `list_credentials`.
@@ -122,15 +122,16 @@ Store the IAM role Monte Carlo assumes to run Athena queries, as credentials for
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `assumable_role` | `str` | yes | ARN of the IAM role in your AWS account that the deployment assumes. Between 1 and 2048 characters. |
-| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Between 1 and 1224 characters. |
+| `auth_type` | one of `iam_assume_role`, `iam` | no | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. Omit it for `iam_assume_role`. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Required with `iam_assume_role`, and refused with `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Refused with `iam`. Between 1 and 1224 characters. |
 | `aws_region` | `str` | no | AWS region to call. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `catalog` | `str` | no | Athena data catalog to query. Omit it to use `AwsDataCatalog`. Between 1 and 256 characters. |
 | `workgroup` | `str` | no | Athena workgroup to run queries in. Omit it to use the `primary` workgroup. The role needs permission to start queries in it. Between 1 and 256 characters. |
 
 ### Response
 
-Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, assumable_role, external_id, aws_region, catalog, workgroup.
+Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, assumable_role, external_id, auth_type, aws_region, catalog, workgroup.
 
 | Field | Description |
 |---|---|
@@ -140,6 +141,7 @@ Returns the new credentials. Response fields: id, connection_type, storage_type,
 | `created_time` | When the credentials were created. |
 | `assumable_role` | ARN of the IAM role in your AWS account that the deployment assumes. Null unless set. |
 | `external_id` | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Null unless set. |
+| `auth_type` | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. |
 | `aws_region` | AWS region to call. Null means the deployment's own region. |
 | `catalog` | Athena data catalog to query. Null means `AwsDataCatalog`. |
 | `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
@@ -166,8 +168,9 @@ Check candidate Athena credentials from a deployment before creating them. Takes
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
-| `assumable_role` | `str` | yes | ARN of the IAM role in your AWS account that the deployment assumes. Between 1 and 2048 characters. |
-| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Between 1 and 1224 characters. |
+| `auth_type` | one of `iam_assume_role`, `iam` | no | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. Omit it for `iam_assume_role`. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Required with `iam_assume_role`, and refused with `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Refused with `iam`. Between 1 and 1224 characters. |
 | `aws_region` | `str` | no | AWS region to call. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `catalog` | `str` | no | Athena data catalog to query. Omit it to use `AwsDataCatalog`. Between 1 and 256 characters. |
 | `workgroup` | `str` | no | Athena workgroup to run queries in. Omit it to use the `primary` workgroup. The role needs permission to start queries in it. Between 1 and 256 characters. |
@@ -202,7 +205,7 @@ Returns the accepted request as-is. Response fields: id, status, revision, targe
 
 ## `update_athena_credentials`: Update Athena credentials
 
-Change Athena credentials. Every connection using them picks up the change. A field set to null is cleared, except `assumable_role`, which cannot be. An empty body returns them unchanged.
+Change Athena credentials. Every connection using them picks up the change. A field set to null is cleared, except `assumable_role`, which only `auth_type` `iam` clears. `auth_type` `iam` removes the stored `assumable_role` and `external_id`, and needs a deployment with an AWS collection agent on every connection using the credentials. Switching back to `iam_assume_role` needs an `assumable_role`. An empty body returns them unchanged.
 
 - **Effect:** updates in place; idempotent.
 - **Pairs with:** `create_athena_credentials`, `list_credentials`.
@@ -212,15 +215,16 @@ Change Athena credentials. Every connection using them picks up the change. A fi
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
-| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Between 1 and 2048 characters. |
-| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Between 1 and 1224 characters. |
+| `auth_type` | one of `iam_assume_role`, `iam` | no | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. Omit it to keep the current one. `iam` removes the stored `assumable_role` and `external_id`. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Setting it switches to `iam_assume_role`. To remove it, set `auth_type` to `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Refused with `iam`. Between 1 and 1224 characters. |
 | `aws_region` | `str` | no | AWS region to call. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `catalog` | `str` | no | Athena data catalog to query. Omit it to use `AwsDataCatalog`. Between 1 and 256 characters. |
 | `workgroup` | `str` | no | Athena workgroup to run queries in. Omit it to use the `primary` workgroup. The role needs permission to start queries in it. Between 1 and 256 characters. |
 
 ### Response
 
-Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, assumable_role, external_id, aws_region, catalog, workgroup.
+Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, assumable_role, external_id, auth_type, aws_region, catalog, workgroup.
 
 | Field | Description |
 |---|---|
@@ -230,6 +234,7 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 | `created_time` | When the credentials were created. |
 | `assumable_role` | ARN of the IAM role in your AWS account that the deployment assumes. Null unless set. |
 | `external_id` | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Null unless set. |
+| `auth_type` | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. |
 | `aws_region` | AWS region to call. Null means the deployment's own region. |
 | `catalog` | Athena data catalog to query. Null means `AwsDataCatalog`. |
 | `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
@@ -239,6 +244,7 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 - Authentication credentials are missing or invalid.
 - The request was authenticated, but the caller is not allowed to perform this operation. Read `code` to tell the reasons apart: `account_frozen` means the account is paused, rather than that the caller lacks permission.
 - The credentials does not exist, or is not visible to the caller.
+- The change conflicts with the current state of the credentials.
 - An argument is invalid; the error names the field.
 - Monte Carlo is busy or temporarily unavailable; the tool retries once after the wait Monte Carlo asks for.
 - An unexpected error prevented the request from being processed.
@@ -257,8 +263,9 @@ Check a change to Athena credentials from a deployment before making it. Takes t
 |---|---|---|---|
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
-| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Between 1 and 2048 characters. |
-| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Between 1 and 1224 characters. |
+| `auth_type` | one of `iam_assume_role`, `iam` | no | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. Omit it to keep the current one. `iam` removes the stored `assumable_role` and `external_id`. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Setting it switches to `iam_assume_role`. To remove it, set `auth_type` to `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Refused with `iam`. Between 1 and 1224 characters. |
 | `aws_region` | `str` | no | AWS region to call. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `catalog` | `str` | no | Athena data catalog to query. Omit it to use `AwsDataCatalog`. Between 1 and 256 characters. |
 | `workgroup` | `str` | no | Athena workgroup to run queries in. Omit it to use the `primary` workgroup. The role needs permission to start queries in it. Between 1 and 256 characters. |
@@ -293,7 +300,7 @@ Returns the accepted request as-is. Response fields: id, status, revision, targe
 
 ## `create_glue_credentials`: Create Glue credentials
 
-Store the IAM role Monte Carlo assumes to read a Glue catalog, as credentials for a glue connection. Takes `assumable_role`, the ARN of a role in the customer's AWS account that the deployment assumes, plus `external_id` when the role's trust policy requires one and `aws_region`. `ssl_ca_data` is optional. Glue needs no secret. Then call create_connection on a data-lake warehouse with no main connection yet. Refused once the account holds its limit of credentials.
+Store how Monte Carlo reads a Glue catalog, as credentials for a glue connection. Takes `auth_type`, `aws_region` and the role fields. With `auth_type` `iam_assume_role` (the default), send `assumable_role`, the ARN of a role in the customer's AWS account that the deployment assumes, plus `external_id` when the role's trust policy requires one. Use `auth_type` `iam`, with no `assumable_role` or `external_id`, when the customer attached the permissions to the collection agent's own AWS role. `iam` works only on a deployment with an AWS collection agent: create_connection and the validates refuse it on any other deployment, including the one Monte Carlo hosts and one with a generic agent. A generic agent reads only self-hosted credentials. `ssl_ca_data` is optional. Glue needs no secret. Then call create_connection on a data-lake warehouse with no main connection yet. Refused once the account holds its limit of credentials.
 
 - **Effect:** creates; repeating it creates again.
 - **Pairs with:** `update_glue_credentials`, `list_credentials`.
@@ -302,14 +309,15 @@ Store the IAM role Monte Carlo assumes to read a Glue catalog, as credentials fo
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `assumable_role` | `str` | yes | ARN of the IAM role in your AWS account that the deployment assumes. Between 1 and 2048 characters. |
-| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Between 1 and 1224 characters. |
+| `auth_type` | one of `iam_assume_role`, `iam` | no | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. Omit it for `iam_assume_role`. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Required with `iam_assume_role`, and refused with `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Refused with `iam`. Between 1 and 1224 characters. |
 | `aws_region` | `str` | no | AWS region to call. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `ssl_ca_data` | `str` | no | PEM text of a CA certificate to check the AWS endpoint's certificate against. Between 1 and 65536 characters. |
 
 ### Response
 
-Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, assumable_role, external_id, aws_region, ssl_ca_data.
+Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, assumable_role, external_id, auth_type, aws_region, ssl_ca_data.
 
 | Field | Description |
 |---|---|
@@ -319,6 +327,7 @@ Returns the new credentials. Response fields: id, connection_type, storage_type,
 | `created_time` | When the credentials were created. |
 | `assumable_role` | ARN of the IAM role in your AWS account that the deployment assumes. Null unless set. |
 | `external_id` | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Null unless set. |
+| `auth_type` | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. |
 | `aws_region` | AWS region to call. Null means the deployment's own region. |
 | `ssl_ca_data` | PEM text of a CA certificate to check the AWS endpoint's certificate against. Null unless set. |
 
@@ -344,8 +353,9 @@ Check candidate Glue credentials from a deployment before creating them. Takes t
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
-| `assumable_role` | `str` | yes | ARN of the IAM role in your AWS account that the deployment assumes. Between 1 and 2048 characters. |
-| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Between 1 and 1224 characters. |
+| `auth_type` | one of `iam_assume_role`, `iam` | no | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. Omit it for `iam_assume_role`. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Required with `iam_assume_role`, and refused with `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Refused with `iam`. Between 1 and 1224 characters. |
 | `aws_region` | `str` | no | AWS region to call. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `ssl_ca_data` | `str` | no | PEM text of a CA certificate to check the AWS endpoint's certificate against. Between 1 and 65536 characters. |
 
@@ -379,7 +389,7 @@ Returns the accepted request as-is. Response fields: id, status, revision, targe
 
 ## `update_glue_credentials`: Update Glue credentials
 
-Change Glue credentials. Every connection using them picks up the change. A field set to null is cleared, except `assumable_role`, which cannot be. An empty body returns them unchanged.
+Change Glue credentials. Every connection using them picks up the change. A field set to null is cleared, except `assumable_role`, which only `auth_type` `iam` clears. `auth_type` `iam` removes the stored `assumable_role` and `external_id`, and needs a deployment with an AWS collection agent on every connection using the credentials. Switching back to `iam_assume_role` needs an `assumable_role`. An empty body returns them unchanged.
 
 - **Effect:** updates in place; idempotent.
 - **Pairs with:** `create_glue_credentials`, `list_credentials`.
@@ -389,14 +399,15 @@ Change Glue credentials. Every connection using them picks up the change. A fiel
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
-| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Between 1 and 2048 characters. |
-| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Between 1 and 1224 characters. |
+| `auth_type` | one of `iam_assume_role`, `iam` | no | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. Omit it to keep the current one. `iam` removes the stored `assumable_role` and `external_id`. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Setting it switches to `iam_assume_role`. To remove it, set `auth_type` to `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Refused with `iam`. Between 1 and 1224 characters. |
 | `aws_region` | `str` | no | AWS region to call. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `ssl_ca_data` | `str` | no | PEM text of a CA certificate to check the AWS endpoint's certificate against. Between 1 and 65536 characters. |
 
 ### Response
 
-Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, assumable_role, external_id, aws_region, ssl_ca_data.
+Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, assumable_role, external_id, auth_type, aws_region, ssl_ca_data.
 
 | Field | Description |
 |---|---|
@@ -406,6 +417,7 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 | `created_time` | When the credentials were created. |
 | `assumable_role` | ARN of the IAM role in your AWS account that the deployment assumes. Null unless set. |
 | `external_id` | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Null unless set. |
+| `auth_type` | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. |
 | `aws_region` | AWS region to call. Null means the deployment's own region. |
 | `ssl_ca_data` | PEM text of a CA certificate to check the AWS endpoint's certificate against. Null unless set. |
 
@@ -414,6 +426,7 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 - Authentication credentials are missing or invalid.
 - The request was authenticated, but the caller is not allowed to perform this operation. Read `code` to tell the reasons apart: `account_frozen` means the account is paused, rather than that the caller lacks permission.
 - The credentials does not exist, or is not visible to the caller.
+- The change conflicts with the current state of the credentials.
 - An argument is invalid; the error names the field.
 - Monte Carlo is busy or temporarily unavailable; the tool retries once after the wait Monte Carlo asks for.
 - An unexpected error prevented the request from being processed.
@@ -432,8 +445,9 @@ Check a change to Glue credentials from a deployment before making it. Takes the
 |---|---|---|---|
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
-| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Between 1 and 2048 characters. |
-| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Between 1 and 1224 characters. |
+| `auth_type` | one of `iam_assume_role`, `iam` | no | How the deployment authenticates to AWS. `iam_assume_role`, the default, assumes `assumable_role`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. Omit it to keep the current one. `iam` removes the stored `assumable_role` and `external_id`. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account that the deployment assumes. Setting it switches to `iam_assume_role`. To remove it, set `auth_type` to `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. It is not the deployment's `aws_external_id`. Refused with `iam`. Between 1 and 1224 characters. |
 | `aws_region` | `str` | no | AWS region to call. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `ssl_ca_data` | `str` | no | PEM text of a CA certificate to check the AWS endpoint's certificate against. Between 1 and 65536 characters. |
 
@@ -727,13 +741,15 @@ Store where a connection's credentials live in AWS Secrets Manager: the secret's
 | `aws_secret` | `str` | yes | Name or ARN of the AWS Secrets Manager secret holding the connection's credentials. Between 1 and 2048 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `aws_region` | `str` | no | AWS region of the secret. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `assumable_role` | `str` | no | ARN of a role the deployment assumes to read the secret. Omit it to read as itself. Between 1 and 2048 characters. |
 | `external_id` | `str` | no | External id the assumed role's trust policy requires, if it requires one. Between 1 and 1224 characters. |
 
 ### Response
 
-Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, aws_secret, aws_region, assumable_role, external_id.
+Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, aws_secret, aws_region, assumable_role, external_id.
 
 | Field | Description |
 |---|---|
@@ -743,6 +759,8 @@ Returns the new credentials. Response fields: id, connection_type, storage_type,
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `aws_secret` | Name or ARN of the AWS Secrets Manager secret holding the connection's credentials. |
 | `aws_region` | AWS region of the secret. Null when unset. |
 | `assumable_role` | ARN of the role the deployment assumes to read the secret. Null when unset. |
@@ -774,6 +792,8 @@ Check whether AWS Secrets Manager credentials work before creating them. Nothing
 | `aws_secret` | `str` | yes | Name or ARN of the AWS Secrets Manager secret holding the connection's credentials. Between 1 and 2048 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `aws_region` | `str` | no | AWS region of the secret. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `assumable_role` | `str` | no | ARN of a role the deployment assumes to read the secret. Omit it to read as itself. Between 1 and 2048 characters. |
 | `external_id` | `str` | no | External id the assumed role's trust policy requires, if it requires one. Between 1 and 1224 characters. |
@@ -820,6 +840,8 @@ Change where AWS Secrets Manager credentials point. Takes only the fields to cha
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `aws_secret` | `str` | no | Name or ARN of the AWS Secrets Manager secret holding the connection's credentials. Between 1 and 2048 characters. |
 | `aws_region` | `str` | no | AWS region of the secret. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `assumable_role` | `str` | no | ARN of a role the deployment assumes to read the secret. Omit it to read as itself. Between 1 and 2048 characters. |
@@ -827,7 +849,7 @@ Change where AWS Secrets Manager credentials point. Takes only the fields to cha
 
 ### Response
 
-Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, aws_secret, aws_region, assumable_role, external_id.
+Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, aws_secret, aws_region, assumable_role, external_id.
 
 | Field | Description |
 |---|---|
@@ -837,6 +859,8 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `aws_secret` | Name or ARN of the AWS Secrets Manager secret holding the connection's credentials. |
 | `aws_region` | AWS region of the secret. Null when unset. |
 | `assumable_role` | ARN of the role the deployment assumes to read the secret. Null when unset. |
@@ -867,6 +891,8 @@ Check whether a change to existing AWS Secrets Manager credentials works before 
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `aws_secret` | `str` | no | Name or ARN of the AWS Secrets Manager secret holding the connection's credentials. Between 1 and 2048 characters. |
 | `aws_region` | `str` | no | AWS region of the secret. Omit it to use the deployment's own region. Between 1 and 200 characters. |
 | `assumable_role` | `str` | no | ARN of a role the deployment assumes to read the secret. Omit it to read as itself. Between 1 and 2048 characters. |
@@ -915,12 +941,14 @@ Store where a connection's credentials live in Azure Key Vault: the vault and th
 | `akv_secret` | `str` | yes | Name of the Azure Key Vault secret holding the connection's credentials. Between 1 and 200 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `akv_vault_name` | `str` | no | Name of the key vault. Send this, `akv_vault_url`, or both. Between 1 and 200 characters. |
 | `akv_vault_url` | `str` | no | URL of the key vault. Send this, `akv_vault_name`, or both. Between 1 and 2048 characters. |
 
 ### Response
 
-Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, akv_secret, akv_vault_name, akv_vault_url.
+Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, akv_secret, akv_vault_name, akv_vault_url.
 
 | Field | Description |
 |---|---|
@@ -930,6 +958,8 @@ Returns the new credentials. Response fields: id, connection_type, storage_type,
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `akv_secret` | Name of the Azure Key Vault secret holding the connection's credentials. |
 | `akv_vault_name` | Name of the key vault. Null when unset. |
 | `akv_vault_url` | URL of the key vault. Null when unset. |
@@ -960,6 +990,8 @@ Check whether Azure Key Vault credentials work before creating them. Nothing is 
 | `akv_secret` | `str` | yes | Name of the Azure Key Vault secret holding the connection's credentials. Between 1 and 200 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `akv_vault_name` | `str` | no | Name of the key vault. Send this, `akv_vault_url`, or both. Between 1 and 200 characters. |
 | `akv_vault_url` | `str` | no | URL of the key vault. Send this, `akv_vault_name`, or both. Between 1 and 2048 characters. |
 
@@ -1005,13 +1037,15 @@ Change where Azure Key Vault credentials point. Takes only the fields to change.
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `akv_secret` | `str` | no | Name of the Azure Key Vault secret holding the connection's credentials. Between 1 and 200 characters. |
 | `akv_vault_name` | `str` | no | Name of the key vault. Send this, `akv_vault_url`, or both. Between 1 and 200 characters. |
 | `akv_vault_url` | `str` | no | URL of the key vault. Send this, `akv_vault_name`, or both. Between 1 and 2048 characters. |
 
 ### Response
 
-Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, akv_secret, akv_vault_name, akv_vault_url.
+Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, akv_secret, akv_vault_name, akv_vault_url.
 
 | Field | Description |
 |---|---|
@@ -1021,6 +1055,8 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `akv_secret` | Name of the Azure Key Vault secret holding the connection's credentials. |
 | `akv_vault_name` | Name of the key vault. Null when unset. |
 | `akv_vault_url` | URL of the key vault. Null when unset. |
@@ -1050,6 +1086,8 @@ Check whether a change to existing Azure Key Vault credentials works before maki
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `akv_secret` | `str` | no | Name of the Azure Key Vault secret holding the connection's credentials. Between 1 and 200 characters. |
 | `akv_vault_name` | `str` | no | Name of the key vault. Send this, `akv_vault_url`, or both. Between 1 and 200 characters. |
 | `akv_vault_url` | `str` | no | URL of the key vault. Send this, `akv_vault_name`, or both. Between 1 and 2048 characters. |
@@ -1097,11 +1135,13 @@ Store which environment variable of the deployment holds a connection's credenti
 | `env_var_name` | `str` | yes | Name of the environment variable on the deployment that holds the connection's credentials. Must start with `MCD_`. Between 1 and 200 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `kms_key_id` | `str` | no | AWS KMS key the variable's value is encrypted with. Omit it for a value stored in the clear. Between 1 and 200 characters. |
 
 ### Response
 
-Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, env_var_name, kms_key_id.
+Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, env_var_name, kms_key_id.
 
 | Field | Description |
 |---|---|
@@ -1111,6 +1151,8 @@ Returns the new credentials. Response fields: id, connection_type, storage_type,
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `env_var_name` | Name of the environment variable on the deployment that holds the connection's credentials. Must start with `MCD_`. |
 | `kms_key_id` | AWS KMS key the value is encrypted with. Null for a value in the clear. |
 
@@ -1140,6 +1182,8 @@ Check whether environment variable credentials work before creating them. Nothin
 | `env_var_name` | `str` | yes | Name of the environment variable on the deployment that holds the connection's credentials. Must start with `MCD_`. Between 1 and 200 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `kms_key_id` | `str` | no | AWS KMS key the variable's value is encrypted with. Omit it for a value stored in the clear. Between 1 and 200 characters. |
 
 ### Response
@@ -1184,12 +1228,14 @@ Change which environment variable credentials point at. Takes only the fields to
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `env_var_name` | `str` | no | Name of the environment variable on the deployment that holds the connection's credentials. Must start with `MCD_`. Between 1 and 200 characters. |
 | `kms_key_id` | `str` | no | AWS KMS key the variable's value is encrypted with. Omit it for a value stored in the clear. Between 1 and 200 characters. |
 
 ### Response
 
-Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, env_var_name, kms_key_id.
+Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, env_var_name, kms_key_id.
 
 | Field | Description |
 |---|---|
@@ -1199,6 +1245,8 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `env_var_name` | Name of the environment variable on the deployment that holds the connection's credentials. Must start with `MCD_`. |
 | `kms_key_id` | AWS KMS key the value is encrypted with. Null for a value in the clear. |
 
@@ -1227,6 +1275,8 @@ Check whether a change to existing environment variable credentials works before
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `env_var_name` | `str` | no | Name of the environment variable on the deployment that holds the connection's credentials. Must start with `MCD_`. Between 1 and 200 characters. |
 | `kms_key_id` | `str` | no | AWS KMS key the variable's value is encrypted with. Omit it for a value stored in the clear. Between 1 and 200 characters. |
 
@@ -1273,10 +1323,12 @@ Store which file on the deployment holds a connection's credentials, never the c
 | `file_path` | `str` | yes | Path of the file on the deployment that holds the connection's credentials. Between 1 and 1024 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 
 ### Response
 
-Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, file_path.
+Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, file_path.
 
 | Field | Description |
 |---|---|
@@ -1286,6 +1338,8 @@ Returns the new credentials. Response fields: id, connection_type, storage_type,
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `file_path` | Path of the file on the deployment that holds the connection's credentials. |
 
 ### What can fail
@@ -1314,6 +1368,8 @@ Check whether file credentials work before creating them. Nothing is created and
 | `file_path` | `str` | yes | Path of the file on the deployment that holds the connection's credentials. Between 1 and 1024 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 
 ### Response
 
@@ -1357,11 +1413,13 @@ Change which file credentials point at. Takes only the fields to change.
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `file_path` | `str` | no | Path of the file on the deployment that holds the connection's credentials. Between 1 and 1024 characters. |
 
 ### Response
 
-Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, file_path.
+Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, file_path.
 
 | Field | Description |
 |---|---|
@@ -1371,6 +1429,8 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `file_path` | Path of the file on the deployment that holds the connection's credentials. |
 
 ### What can fail
@@ -1398,6 +1458,8 @@ Check whether a change to existing file credentials works before making it. Take
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `file_path` | `str` | no | Path of the file on the deployment that holds the connection's credentials. Between 1 and 1024 characters. |
 
 ### Response
@@ -1443,10 +1505,12 @@ Store where a connection's credentials live in GCP Secret Manager: the secret's 
 | `gcp_secret` | `str` | yes | Name of the GCP Secret Manager secret holding the connection's credentials. Between 1 and 200 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 
 ### Response
 
-Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, gcp_secret.
+Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, gcp_secret.
 
 | Field | Description |
 |---|---|
@@ -1456,6 +1520,8 @@ Returns the new credentials. Response fields: id, connection_type, storage_type,
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `gcp_secret` | Name of the GCP Secret Manager secret holding the connection's credentials. |
 
 ### What can fail
@@ -1484,6 +1550,8 @@ Check whether GCP Secret Manager credentials work before creating them. Nothing 
 | `gcp_secret` | `str` | yes | Name of the GCP Secret Manager secret holding the connection's credentials. Between 1 and 200 characters. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 
 ### Response
 
@@ -1527,11 +1595,13 @@ Change where GCP Secret Manager credentials point. Takes only the fields to chan
 | `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `gcp_secret` | `str` | no | Name of the GCP Secret Manager secret holding the connection's credentials. Between 1 and 200 characters. |
 
 ### Response
 
-Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, gcp_secret.
+Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, bq_project_id, sql_warehouse_id, catalog, workgroup, gcp_secret.
 
 | Field | Description |
 |---|---|
@@ -1541,6 +1611,8 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 | `created_time` | When the credentials were created. |
 | `bq_project_id` | BigQuery project the connection reads from. Null unless set. |
 | `sql_warehouse_id` | Databricks SQL warehouse the connection runs queries on. Null unless set. |
+| `catalog` | Data catalog to query, for an `athena` or `presto` connection. Null means the default: `AwsDataCatalog` for Athena. |
+| `workgroup` | Athena workgroup to run queries in. Null means the `primary` workgroup. |
 | `gcp_secret` | Name of the GCP Secret Manager secret holding the connection's credentials. |
 
 ### What can fail
@@ -1568,6 +1640,8 @@ Check whether a change to existing GCP Secret Manager credentials works before m
 | `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
 | `bq_project_id` | `str` | no | BigQuery project the connection reads from. Only for a BigQuery connection. Between 1 and 200 characters. |
 | `sql_warehouse_id` | `str` | no | Databricks SQL warehouse the connection runs queries on. Required for a `databricks-sql-warehouse` or `databricks-metastore-sql-warehouse` connection. Between 1 and 200 characters. |
+| `catalog` | `str` | no | Data catalog to query, for an `athena` or `presto` connection. Omit it to use the default, `AwsDataCatalog` for Athena. Between 1 and 256 characters. |
+| `workgroup` | `str` | no | Athena workgroup to run queries in. Only for an `athena` connection. Omit it to use the `primary` workgroup. Between 1 and 256 characters. |
 | `gcp_secret` | `str` | no | Name of the GCP Secret Manager secret holding the connection's credentials. Between 1 and 200 characters. |
 
 ### Response
