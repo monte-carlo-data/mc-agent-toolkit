@@ -244,11 +244,13 @@ Based on the analysis, produce a prioritized list of recommendations. For each r
 
 **A monitor that has breached since it was created** most likely has a definition error, such
 as a value missing from an allowed set, a wrong threshold or an inverted condition. Treat it as
-breaching since creation if it breached on its first day, or if every run the report shows
-breached and its config hasn't changed since it was created. Recommend the smallest fix to its
-definition that matches the data the report shows. One or two incidents are enough for this
-fix, but not for sensitivity, schedule or rollup changes. The per-type reference's evidence
-rules still apply. If no definition change fits the data, say so and recommend nothing.
+breaching since creation only when all of these hold: it was created in the last 30 days, it
+breached within the past day, its last breach came after its last config change, and it has
+breached on every day since it was created. A monitor that is at most a day old and already
+breaching counts too. Recommend the smallest fix to its definition that matches the data the
+report shows. One or two incidents are enough for this fix, but not for sensitivity, schedule or
+rollup changes. The per-type reference's evidence rules still apply. If no definition change fits
+the data, say so and recommend nothing.
 
 **Check every change against the value you read in 2c.** Reading the configuration is the floor,
 not the point — a lever the monitor is already set to is not a recommendation, it is a report that

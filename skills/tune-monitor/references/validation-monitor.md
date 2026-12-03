@@ -19,9 +19,11 @@ Extract these from the `get_monitors` config response for your Phase 2 analysis:
 
 Validation incidents only report **invalid row counts** — not what the rows contained. Condition
 changes need row-level evidence: a troubleshooting analysis (TSA) or the breached rows. Read the
-breached rows with `get_breached_rows(monitor_ids=[<uuid>])`; it returns the stored sample of
-failing rows. If it returns none (no sample stored, or the account opted out of sampling) or the
-tool isn't available, TSA is the only source.
+breached rows with `get_breached_rows(monitor_ids=[<uuid>], start_time=<30 days ago>)`, the same
+window as the report. It returns a stored sample of failing rows from the 10 most recent breaches,
+so use the report's incident history to see when a value first appeared. If it returns none (no
+sample stored, or the account opted out of sampling) or the tool isn't available, TSA is the only
+source.
 
 **Without row-level evidence:** You cannot determine _why_ rows are invalid or whether the alert
 condition itself is too broad. Only schedule or notification-rollup changes are safe to recommend.
