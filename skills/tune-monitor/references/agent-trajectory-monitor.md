@@ -47,6 +47,18 @@ to the intended step is frequently the real fix. When alerts fire because the ag
 legitimately changed (a new workflow path, a renamed span), retargeting is tracking reality, not
 noise reduction — describe it that way.
 
+**Cross-trace splitting — recommend a new monitor, don't tune this one.** Trajectory conditions
+only see spans within a single trace. If the RCA shows the false fire is because a required span
+now lands in a **separate trace of the same conversation** (the agent legitimately split one
+interaction across traces), no trajectory lever can fix it. NEVER loosen counts, flip the
+predicate, retarget selectors, or add rollup to silence it. Instead, make one advisory
+recommendation and nothing else: create a **new** `agent_evaluation` monitor with conversation
+aggregation (`is_agent_conversation_aggregation`) and a `custom_prompt` judge with
+`include_tool_calls`, checking the same expectation across the conversation, with an alert
+condition on that judge. In that recommendation, say the trajectory monitor should be left as-is
+(or paused), not loosened. Only do this when the RCA establishes the split; if the required span is simply missing within the trace, that's a
+real violation — keep the condition.
+
 ---
 
 ## Lookback vs schedule

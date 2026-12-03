@@ -96,13 +96,14 @@ Answer one question about this account's observability metrics, such as monitori
 
 ### Response
 
-Response fields: columns, rows, data_as_of, truncated, limit, rows_returned, total_rows, warnings.
+Response fields: columns, rows, data_as_of, next_data_as_of, truncated, limit, rows_returned, total_rows, warnings.
 
 | Field | Description |
 |---|---|
 | `columns` | The `group_by` names, then the `metrics` names, in request order. |
 | `rows` | One list of values per row, in `columns` order. Metric values are numbers or null. |
 | `data_as_of` | The time the data in this answer reflects. The data is refreshed periodically, not in real time, so later changes are not in it. Null when there is no data to answer from. |
+| `next_data_as_of` | When the next refresh of the data starts. Its data is available a while after that. In the past when a refresh runs late. Null when it is not known. |
 | `truncated` | True when more rows matched than `limit`. Add filters, narrow the time range or group by fewer dimensions. Raise `limit` only up to 10,000. |
 | `limit` | The most rows this answer could hold, as asked for. |
 | `rows_returned` | The number of rows in `rows`. |
