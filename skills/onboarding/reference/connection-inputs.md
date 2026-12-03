@@ -384,7 +384,10 @@ access*), with the customer's account, region, databases and buckets.
 
 - **The agent's role**: the AWS agent's Lambda execution role; for a proxied AWS agent or a generic
   agent on ECS, the **task role** (not the task execution role); on EKS, the service account's role
-  (not the node role); on EC2, the instance profile's role.
+  (not the node role); on EC2, the instance profile's role. A generic agent outside AWS has no AWS
+  role of its own: it uses the AWS credentials configured on the agent (for example access keys in
+  its environment), and the policy goes on the identity they belong to. That is agent setup the
+  customer does; those credentials never go to Monte Carlo or through a tool.
 - **IAM (agent's role) needs no trust policy, External ID or `MonteCarloData` tag.** Assume role
   needs all of them as in https://docs.getmontecarlo.com/docs/creating-iam-roles; an agent on ECS or
   EKS that assumes a role named in a secret also needs `sts:AssumeRole` on it in its own policy.
@@ -451,7 +454,7 @@ uses its own role, the error names `assumed-role/<agent role>/…`.
 - Emitting `--auth-type` on `montecarlo integrations add-glue` / `add-athena` when that command's
   `--help` does not list it, or `--role` or `--external-id` with `--auth-type iam`.
 - Attaching the policy to the ECS task execution role or the EKS node role.
-- Asking for an AWS access key or secret: neither mode uses one.
+- Asking for an AWS access key or secret to send to Monte Carlo: neither mode takes one.
 
 ## Common mistakes
 

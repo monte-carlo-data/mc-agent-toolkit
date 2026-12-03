@@ -379,6 +379,11 @@ class GlueAthenaAuthModesTests(unittest.TestCase):
         self.assertIn("AWS_STS_REGIONAL_ENDPOINTS=regional", section)
         self.assertIn("EKS IRSA", section)
 
+    def test_generic_agent_outside_aws_uses_its_configured_identity(self):
+        section = self.section()
+        self.assertIn("A generic agent outside AWS has no AWS role of its own", section)
+        self.assertIn("Asking for an AWS access key or secret to send to Monte Carlo", section)
+
     def test_common_mistakes_match_the_cli_auth_type_rule(self):
         section = self.section()
         self.assertNotIn("without `--role` for the agent's role", section)
