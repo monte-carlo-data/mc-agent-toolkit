@@ -305,14 +305,15 @@ carries a secret value: the inputs are a region, a role ARN and an External ID, 
 - **CRITICAL: `auth_type="iam"` with credentials Monte Carlo holds works only on a deployment with
   an AWS collection agent.** On Monte Carlo cloud and on a generic agent, the validate tools,
   `create_connection` and an update that a connection there would pick up refuse it with 409
-  `aws_iam_requires_agent` (`AWS_IAM_REQUIRES_AGENT` in the UI's API). On Monte Carlo cloud, offer
+  `aws_iam_requires_agent` (`AWS_IAM_REQUIRES_AGENT` in GraphQL). On Monte Carlo cloud, offer
   assume role; on a generic agent, offer the self-hosted secret.
 - **IMPORTANT: a generic agent reads only self-hosted credentials**, for both modes. NEVER plan
   `create_glue_credentials` or `create_athena_credentials` for a generic agent.
 - The Monte Carlo CLI (`montecarlo integrations add-glue` / `add-athena`) takes the agent's role
   only in versions that include `--auth-type`: `--auth-type iam` with no `--role` or
   `--external-id`. Older versions require `--role` (assume role only). Before emitting
-  `--auth-type`, have the customer check that `montecarlo integrations add-glue --help` lists it;
+  `--auth-type`, have the customer check that the `--help` of each command used
+  (`montecarlo integrations add-glue --help`, `add-athena --help`) lists it;
   NEVER emit a flag that `--help` does not list. Without it, use the tools above or the UI
   connection form (**Authentication type** → **IAM (agent's role)**).
 
@@ -399,11 +400,16 @@ An agent in a VPC without internet access needs VPC endpoints with private DNS f
 Secrets Manager.
 
 - **IMPORTANT: for Glue and Athena, the agent assumes a role (assume role, or `assumable_role` in a
-  secret) through the default, global STS endpoint `sts.amazonaws.com`, not a regional one.** A
+  secret) by default through the global STS endpoint `sts.amazonaws.com`, not a regional one.** A
   regional `com.amazonaws.<region>.sts` endpoint does not cover that call, so an agent with no path
-  to `sts.amazonaws.com` times out assuming the role. NEVER tell the customer a regional STS
-  endpoint fixes it; on a fully private network, prefer the agent's own role, which needs no
-  `sts:AssumeRole` call.
+  to `sts.amazonaws.com` times out assuming the role. The exception is an agent whose environment
+  sets `AWS_STS_REGIONAL_ENDPOINTS=regional` (the EKS IRSA webhook usually does): it calls the
+  regional endpoint. Do not promise that a regional STS endpoint fixes an assume-role timeout
+  unless that variable is set; on a fully private network, prefer the agent's own role, which makes
+  no `sts:AssumeRole` call.
+- An agent that gets its own credentials through EKS IRSA (`AssumeRoleWithWebIdentity`) calls STS
+  for them in every mode, so it needs `com.amazonaws.<region>.sts`. EKS Pod Identity, the ECS task
+  role and the Lambda execution role do not.
 
 ### Glue and Athena checklist
 
@@ -414,7 +420,7 @@ Secrets Manager.
 | Region | recommended | Customer. |
 | Role ARN; External ID, or "none" | assume role | Customer. |
 | Athena workgroup and catalog | no (defaults `primary`, `AwsDataCatalog`) | Customer. |
-| Secret reference, and confirmation it holds `connect_args` | generic agent | Customer. |
+| Secret reference, and confirmation it holds `connect_args` | self-hosted secret (generic agent, or chosen on an AWS agent) | Customer. |
 | The policy is on the right role; the endpoints exist | yes | The customer confirms; you hand over the policy. |
 
 ### When validation fails
@@ -442,7 +448,8 @@ uses its own role, the error names `assumed-role/<agent role>/…`.
 - Sending `assumable_role` or `external_id` with `auth_type="iam"`.
 - Putting `workgroup` or `catalog` in the self-hosted secret instead of on the Athena credential.
 - Treating the Secrets Manager tool's `assumable_role` as the Glue role.
-- Emitting `montecarlo integrations add-glue` / `add-athena` without `--role` for the agent's role.
+- Emitting `--auth-type` on `montecarlo integrations add-glue` / `add-athena` when that command's
+  `--help` does not list it, or `--role` or `--external-id` with `--auth-type iam`.
 - Attaching the policy to the ECS task execution role or the EKS node role.
 - Asking for an AWS access key or secret: neither mode uses one.
 

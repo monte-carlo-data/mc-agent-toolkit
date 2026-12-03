@@ -373,11 +373,16 @@ class GlueAthenaAuthModesTests(unittest.TestCase):
         self.assertIn("an `assumable_role` alone switches an `iam` credential to "
                       "`iam_assume_role`", self.section())
 
-    def test_assume_role_uses_the_global_sts_endpoint(self):
+    def test_assume_role_uses_the_global_sts_endpoint_by_default(self):
         section = self.section()
-        self.assertIn("global STS endpoint `sts.amazonaws.com`, not a regional one", section)
-        self.assertNotIn("com.amazonaws.<region>.sts", section.replace(
-            "A regional `com.amazonaws.<region>.sts` endpoint does not cover", ""))
+        self.assertIn("by default through the global STS endpoint `sts.amazonaws.com`", section)
+        self.assertIn("AWS_STS_REGIONAL_ENDPOINTS=regional", section)
+        self.assertIn("EKS IRSA", section)
+
+    def test_common_mistakes_match_the_cli_auth_type_rule(self):
+        section = self.section()
+        self.assertNotIn("without `--role` for the agent's role", section)
+        self.assertIn("`--role` or `--external-id` with `--auth-type iam`", section)
 
 
 class BiConnectionTests(unittest.TestCase):
