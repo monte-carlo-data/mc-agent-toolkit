@@ -115,7 +115,8 @@ preview-then-confirm rules apply (always pass `monitor_uuid=<uuid>`, always dry-
   monitor's trace table for a non-ClickHouse OTel agent; **never** pass it for an agent on the
   Monte Carlo-managed ClickHouse store.
 - **PUT semantics** — re-pass everything you want to keep, and note `is_draft` (omitting it
-  un-drafts AND un-pauses) and `tags` (omitting them drops the platform's agent tags).
+  clears the draft flag; it does not unpause) and `tags` (omitting them drops the platform's
+  agent tags).
 - `sensitivity` and `aggregate_by` values are lowercase (`"high"`, `"day"`); `schedule_type` is
   `fixed` or `manual` only, `interval_minutes` at least 60 and a multiple of 60.
 - **Cron-scheduled monitors can't be tuned via these tools** — the tools express only

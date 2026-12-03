@@ -61,6 +61,7 @@ them:
 | `tune_monitor` | Ask the tuning agent for a fresh analysis (`dry_run=true`, the default), or apply approved recommendations (`dry_run=false`, Phase 5) |
 | `get_monitor_report` | Fetch a monitor's alert history, incident details, and troubleshooting summaries |
 | `get_monitors` | Fetch monitor configuration (type, thresholds, schedule, segments) |
+| `get_breached_rows` | Read the stored sample of rows that failed a validation or SQL monitor's check (row-level evidence for validation condition changes) |
 | `create_or_update_metric_monitor` | Update a metric monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_sql_monitor` | Update a custom SQL monitor in place (pass `monitor_uuid`; used in Phase 5) |
 | `create_or_update_validation_monitor` | Update a validation monitor in place (pass `monitor_uuid`; used in Phase 5) |
@@ -116,7 +117,8 @@ A stored analysis is **current** only when both hold:
   `dry_run=true`, so it only previews. It can take a minute or two.
 - **`tune_monitor` returns recommendations:** present them (Phase 0.6).
 - **`tune_monitor` returns no recommendations and no `skip_reason`:** the tuning agent analyzed the
-  monitor and found nothing to change. Say so; run Phases 1–4 only if the user asks.
+  monitor and found nothing to change. Say so, giving the `no_change` category in plain words and
+  its `note` as the reason; don't invent one. Run Phases 1–4 only if the user asks.
 - **`skip_reason` names a deleted monitor or a collection failure:** relay it with its fix and
   stop. Do not fall back to your own analysis. If the alerts are run failures, point to
   remediation.
@@ -131,7 +133,14 @@ Either way, skip Phases 1–4 when the tuning agent produced recommendations.
 For each recommendation, show its title, reasoning and change summary, and the affected asset
 for table monitors. Flag every `would_reset: true`: applying it resets the monitor's learned
 thresholds, and it relearns from scratch. A recommendation whose `recommendation_type` is
-`advisory` is a note to relay, not a change to apply. If the monitor is `is_template_managed`
+`advisory` is a note to relay, not a change to apply. Two types do more than change a threshold,
+so say what approving them does:
+- `pause`: the monitor's table was deleted, excluded from ingestion, or can't be reached, so no
+  tuning change helps. Applying it pauses the monitor.
+- `monitor_sensitivity`: lowers the whole table monitor's sensitivity one step, for every table
+  it covers, not one table and metric. It is the only recommendation in its run.
+
+If the monitor is `is_template_managed`
 (Phase 5 says where to read it), it is deployed with Monitors-as-Code: show the recommendations
 but do not offer to apply them.
 
@@ -233,6 +242,16 @@ Based on the analysis, produce a prioritized list of recommendations. For each r
 - Give the **specific config change** (use exact field names from the MC config schema)
 - Explain the **trade-off** (what signal might be lost)
 
+**A monitor that has breached since it was created** most likely has a definition error, such
+as a value missing from an allowed set, a wrong threshold or an inverted condition. Treat it as
+breaching since creation only when all of these hold: it was created in the last 30 days, it
+breached within the past day, its last breach came after its last config change, and it has
+breached on every day since it was created. A monitor that is at most a day old and already
+breaching counts too. Recommend the smallest fix to its definition that matches the data the
+report shows. One or two incidents are enough for this fix, but not for sensitivity, schedule or
+rollup changes. The per-type reference's evidence rules still apply. If no definition change fits
+the data, say so and recommend nothing.
+
 **Check every change against the value you read in 2c.** Reading the configuration is the floor,
 not the point — a lever the monitor is already set to is not a recommendation, it is a report that
 the user's change did not take, and it costs them a second attempt at something already done.
@@ -272,6 +291,8 @@ adjustment in the per-type reference instead).
 #### Schedule / interval
 - If the monitor fires multiple times per day but anomalies always resolve within hours → recommend
   increasing schedule interval (e.g., from 720 min to 1440 min) to reduce duplicate alerts
+- For validation and SQL monitors, repeat alerts on an identical value are not a cadence
+  problem: leave the interval alone (see the per-type reference)
 - If anomalies are caused by data arriving late → recommend increasing `collection_lag`
 
 #### Snooze / training period
