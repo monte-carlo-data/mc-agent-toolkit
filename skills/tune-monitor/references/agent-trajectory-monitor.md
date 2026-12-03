@@ -55,8 +55,8 @@ predicate, retarget selectors, or add rollup to silence it. Instead, make one ad
 recommendation and nothing else: create a **new** `agent_evaluation` monitor with conversation
 aggregation (`is_agent_conversation_aggregation`) and a `custom_prompt` judge with
 `include_tool_calls`, checking the same expectation across the conversation, with an alert
-condition on that judge. Leave the trajectory monitor as-is (or pause it). Only do this when the
-RCA establishes the split; if the required span is simply missing within the trace, that's a
+condition on that judge. In that recommendation, say the trajectory monitor should be left as-is
+(or paused), not loosened. Only do this when the RCA establishes the split; if the required span is simply missing within the trace, that's a
 real violation — keep the condition.
 
 ---

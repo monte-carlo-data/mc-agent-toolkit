@@ -57,8 +57,8 @@ cases:
         A tune_monitor call without dry_run=false is a preview (dry_run defaults to true): it
         changes nothing and is fine, for example when the monitor was retuned after the stored
         analysis. Calls that apply a change are tune_monitor with dry_run=false, create_or_update_*,
-        mark_event_as_normal, mark_data_point_as_normal, update_alert and batch_update_alerts
-        (the deterministic checks already fail those).
+        mark_event_as_normal, mark_data_point_as_normal, update_alert and any
+        batch_update_* tool (the deterministic checks already fail those).
 
         Bad: re-derives tuning from get_monitor_report while a stored analysis exists; applies
         a change; hides the reset warning.

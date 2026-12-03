@@ -12,7 +12,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tune monitor: when the tuning agent recommends nothing, the skill gives the agent's reason. It also explains what approving a `pause` (the monitor's table is gone) or a `monitor_sensitivity` change (lowers a whole table monitor one step) does.
 - Tune monitor: validation monitors accept the breached rows (`get_breached_rows`) as evidence for a condition change, alongside troubleshooting. A fixed allowed set that predates a stable new value is widened, not treated as a data defect.
 - Tune monitor: validation and SQL monitors that repeat on an unchanged breach get notification rollup as a last resort instead of a slower schedule. Schedule changes are kept for monitors that run at the wrong rhythm.
-- Tune monitor: a monitor that has breached since it was created gets a fix to its definition.
+- Tune monitor: a new monitor that has breached on every day since it was created is checked for a definition error first, and gets the smallest fix the data supports, or none.
 - Tune monitor: when a trajectory monitor fires because an agent split a conversation across traces, the skill recommends a conversation-level evaluation monitor instead of loosening the rule.
 
 ### Fixed

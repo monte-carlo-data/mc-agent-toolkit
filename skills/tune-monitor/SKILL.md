@@ -133,8 +133,8 @@ Either way, skip Phases 1–4 when the tuning agent produced recommendations.
 For each recommendation, show its title, reasoning and change summary, and the affected asset
 for table monitors. Flag every `would_reset: true`: applying it resets the monitor's learned
 thresholds, and it relearns from scratch. A recommendation whose `recommendation_type` is
-`advisory` is a note to relay, not a change to apply. Two types change more than one threshold, so
-say what approving them does:
+`advisory` is a note to relay, not a change to apply. Two types do more than change a threshold,
+so say what approving them does:
 - `pause`: the monitor's table was deleted, excluded from ingestion, or can't be reached, so no
   tuning change helps. Applying it pauses the monitor.
 - `monitor_sensitivity`: lowers the whole table monitor's sensitivity one step, for every table
