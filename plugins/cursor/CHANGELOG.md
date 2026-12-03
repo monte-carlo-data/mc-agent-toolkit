@@ -5,6 +5,12 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Cursor will be d
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.4] - 2026-12-03
+
+### Changed
+
+- Onboarding: Glue and Athena cover two authentication modes: IAM assume role (the default) and IAM on the collection agent's own role. The connection-inputs reference says which mode works on which deployment (`auth_type` `iam` on `create_glue_credentials` / `create_athena_credentials` only with an AWS agent, refused elsewhere with `aws_iam_requires_agent`; a generic agent uses a self-hosted secret whose `connect_args` has no `assumable_role` for its own role), that the Athena `workgroup` and `catalog` are credential fields rather than secret keys, the IAM permissions and VPC endpoints per connection (plus `secretsmanager:GetSecretValue` for a secret in AWS Secrets Manager), the connection test's permission checks and its short delay after IAM or endpoint changes, and the validation errors. The API and MCP tools take `auth_type` `iam` even where a docs page says UI only; the CLI takes it only in versions whose `--help` lists `--auth-type`; and assuming a role calls the global STS endpoint by default, which a regional STS VPC endpoint does not cover unless the agent sets `AWS_STS_REGIONAL_ENDPOINTS=regional`.
+
 ## [1.34.3] - 2026-12-02
 
 ### Changed
