@@ -144,7 +144,7 @@ warehouse-specific** because the judge runs inside the warehouse hosting the age
 
 | Trace table's warehouse | Judge models (default first) |
 |-------------------|------------------------------|
-| Snowflake (Cortex) | `llama3.1-70b`, `llama3.1-8b`, `llama3.3-70b`, `llama4-maverick`, `mixtral-8x7b`, `mistral-large2`, `mistral-large3`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`, `claude-opus-4-7`, `claude-opus-4-8`, `openai-gpt-5.1`, `openai-gpt-5`, `openai-gpt-5-mini`, `openai-gpt-5-nano`, `openai-gpt-4.1`, `gemini-3.1-pro` |
+| Snowflake (Cortex) | `claude-sonnet-5-5`, `llama3.1-70b`, `llama3.1-8b`, `llama3.3-70b`, `llama4-maverick`, `mixtral-8x7b`, `mistral-large2`, `mistral-large3`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`, `claude-opus-4-7`, `claude-opus-4-8`, `openai-gpt-5.1`, `openai-gpt-5`, `openai-gpt-5-mini`, `openai-gpt-5-nano`, `openai-gpt-4.1`, `gemini-3.1-pro` |
 | Databricks | `databricks-meta-llama-3-3-70b-instruct`, `databricks-meta-llama-3-1-8b-instruct`, `databricks-gpt-5`, `databricks-gpt-5-mini`, `databricks-gpt-5-nano`, `databricks-gpt-oss-20b`, `databricks-gpt-oss-120b`, `databricks-gemma-3-12b`, `databricks-llama-4-maverick` |
 | BigQuery | `gemini-2.5-flash`, `gemini-2.5-pro` |
 | Athena trace tables (any cloud), or ClickHouse trace tables on an AWS-hosted deployment (most accounts) | `us.anthropic.claude-sonnet-5`, `us.anthropic.claude-haiku-4-5-20251001-v1:0`, `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `us.anthropic.claude-opus-4-8`, `us.anthropic.claude-opus-4-1-20250805-v1:0` |
@@ -159,8 +159,12 @@ re-verify before quoting as exhaustive.
 
 On Snowflake, everything except `llama3.1-*`, `llama3.3-70b`, `mixtral-8x7b` and
 `mistral-large2` requires Cortex cross-region inference enabled
-(`CORTEX_ENABLED_CROSS_REGION`); the dry-run does NOT check this — flag it to the
-user before pinning.
+(`CORTEX_ENABLED_CROSS_REGION`), the default `claude-sonnet-5-5` included. The dry-run
+does NOT check this. Flag it to the user before pinning a model. Omitting `model_name`
+on Snowflake is safe: Monte Carlo then uses `claude-sonnet-5-5` when the connection's
+role may call it. Otherwise it uses the first model in its list that the role is known
+to call, or `llama3.1-70b` until an hourly check has an answer. Prefer omitting it
+unless the user asks for a specific model.
 
 A known catalog model on the wrong warehouse is rejected at dry-run. An unrecognized
 name is NOT validated — it is accepted as a custom model and fails at evaluation
