@@ -5,6 +5,12 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Copilot CLI will
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.6] - 2026-12-04
+
+### Changed
+
+- Onboarding: the Redshift section now states that `REDSHIFT_IAM_REQUIRES_AGENT` is refused before any connection check runs, instead of listing it among the connection check's errors. The YET-3893 update markers now name the trigger as the generated API reference and MCP tools offering a Redshift credentials operation with the IAM fields, since the REST API v2 already takes them.
+
 ## [1.34.5] - 2026-12-03
 
 ### Changed

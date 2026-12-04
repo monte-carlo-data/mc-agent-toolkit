@@ -287,10 +287,12 @@ credentials from AWS each time it connects, so no database password exists anywh
 | AWS agent (Lambda), or proxied agent on AWS | Managed credentials, or a self-hosted secret | Self-hosted secret, or the connection form in the UI | Self-hosted secret, or the connection form in the UI |
 | Generic agent (for example on Amazon ECS or EKS) | Self-hosted secret | Self-hosted secret | Self-hosted secret |
 
-<!-- YET-3893: when the typed REST API v2 (and the MCP, CLI and Terraform operations generated from
-it) accepts the Redshift IAM fields for Monte Carlo-held credentials, replace "connection form in
-the UI only" and "or the connection form in the UI" above, and the first rule below, with that
-operation. Check `list_connection_types` and reference/api/credentials.md for it first. -->
+<!-- YET-3893: the monolith's REST API v2 already takes the Redshift IAM fields; what these tools
+lack is the generated operation. When reference/api/credentials.md (regenerated from api-codegen)
+lists a Redshift credentials operation with `auth_type`, `assumable_role`, `aws_region` and
+`cluster_identifier` / `workgroup_name`, and the matching MCP tool exists, replace "connection form
+in the UI only" and "or the connection form in the UI" above, and the first rule below, with that
+operation. Until then the REST API alone is not a reason to change this section. -->
 
 - **CRITICAL: Monte Carlo-held IAM credentials cannot be created through these tools yet.** The
   managed Redshift operation these tools offer (`montecarlo credentials create redshift`, its
@@ -440,13 +442,19 @@ in the secret's region, or the agent cannot read its own secret.
 
 ### When an IAM connection fails validation
 
-Only the connection check (`validate_connection`; "Connect to Redshift" in the UI) shows the
-specific error, after "Could not connect to Redshift."; the other checks then show "An internal
-error has occurred during validation". Read that one. The agent's own logs redact these lines.
+Before any check runs, Monte Carlo refuses IAM (the agent's own role) on a deployment with no AWS
+agent: saving or validating the credentials fails with `REDSHIFT_IAM_REQUIRES_AGENT`, "IAM
+authentication requires an AWS agent deployment". That means IAM on Monte Carlo cloud, or with
+Monte Carlo-held credentials on a generic agent. Use IAM assume role, or a self-hosted secret on the
+agent.
+
+Past that point, only the connection check (`validate_connection`; "Connect to Redshift" in the UI)
+shows the specific error, after "Could not connect to Redshift."; the other checks then show "An
+internal error has occurred during validation". Read that one. The agent's own logs redact these
+lines.
 
 | Message contains | Cause and fix |
 |---|---|
-| `REDSHIFT_IAM_REQUIRES_AGENT`, "IAM authentication requires an AWS agent deployment" | IAM on Monte Carlo cloud or with Monte Carlo-held credentials on a generic agent. Use IAM assume role, or a self-hosted secret on the agent. |
 | `redshift:GetClusterCredentials failed: AccessDenied`, `GetClusterCredentialsWithIAM failed: AccessDenied`, `redshift-serverless:GetCredentials failed: AccessDeniedException` | The calling role lacks that action, or the resource ARN does not match region, account, cluster or workgroup ID, database or database user. On Monte Carlo cloud it reads "Unable to get temporary Redshift credentials from AWS (assume role, then …)". |
 | `sts:AssumeRole failed: AccessDenied` | Trust policy does not name the caller; External ID differs; `MonteCarloData` tag missing (AWS agent, other account); ECS/EKS agent role lacks `sts:AssumeRole`. |
 | "can't derive the cluster or workgroup from host" | Non-standard host: set cluster identifier or workgroup name, and region. |

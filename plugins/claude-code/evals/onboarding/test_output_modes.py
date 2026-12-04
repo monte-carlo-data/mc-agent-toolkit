@@ -423,8 +423,9 @@ class BiConnectionTests(unittest.TestCase):
 
 class RedshiftAuthModesTests(unittest.TestCase):
     """Redshift connects with a password, IAM (the agent's own role) or IAM assume role (YET-3892).
-    The managed Redshift operation takes only a user and password until YET-3893, so IAM goes
-    through a self-hosted secret or the UI, and the guidance must say what each mode needs."""
+    These tools' managed Redshift operation takes only a user and password until the generated
+    API reference exposes the IAM fields (YET-3893), so IAM goes through a self-hosted secret or
+    the UI, and the guidance must say what each mode needs."""
 
     SKILL = ModelComparisonFindingsTests.SKILL
     CONNECTION_INPUTS = ModelComparisonFindingsTests.CONNECTION_INPUTS
@@ -500,3 +501,16 @@ class RedshiftAuthModesTests(unittest.TestCase):
         self.assertNotIn("the API refuses them with password", mistakes)
         self.assertIn("<!-- YET-3893: the typed REST API v2 also refuses them with password, as "
                       "`not_allowed_with_password`.", section)
+
+    def test_yet_3893_trigger_is_the_generated_operation(self):
+        section = self.section()
+        self.assertIn("the monolith's REST API v2 already takes the Redshift IAM fields; what "
+                      "these tools lack is the generated operation", section)
+        self.assertNotIn("when the typed REST API v2 (and the MCP", section)
+
+    def test_requires_agent_refusal_comes_before_the_connection_check(self):
+        section = self.section()
+        before, table = section.split("| Message contains | Cause and fix |", 1)
+        self.assertIn("Before any check runs, Monte Carlo refuses IAM", before)
+        self.assertIn("REDSHIFT_IAM_REQUIRES_AGENT", before)
+        self.assertNotIn("REDSHIFT_IAM_REQUIRES_AGENT", table.split("Common mistakes", 1)[0])
