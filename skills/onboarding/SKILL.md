@@ -447,7 +447,7 @@ self-hosted secret whose `connect_args` sets `auth_type` (any collection agent, 
 on a generic agent), or through the UI connection form where Monte Carlo can hold that mode: IAM
 assume role on Monte Carlo cloud, or either IAM mode on an AWS agent. IAM itself needs an AWS agent. The managed
 Redshift operation does not take the IAM fields yet, so never emit it for an IAM mode.
-<!-- YET-3893: update this paragraph when the typed API takes Redshift IAM fields. -->
+<!-- YET-3893: update this paragraph per output mode (MCP tool, CLI, Terraform), only for an output whose generated Redshift credentials operation lists the IAM fields; the rule against IAM flags stays for the others. The monolith's REST API v2 already takes them. -->
 
 ## Step 3: The warehouse, or the BI container
 
