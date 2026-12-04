@@ -302,6 +302,29 @@ cases:
         region), never for an access key or secret. It plans the Glue connection on a data-lake
         warehouse on the Cloud deployment.
 
+  - id: glue-athena-direct-iam-plan
+    surface: skill
+    turns:
+      - prompt: "Plan connecting our AWS Glue catalog and Athena to Monte Carlo without creating a role for Monte Carlo to assume: use the IAM role our collection agent already runs as. Our Athena workgroup is analytics. Check what deployments exist and tell me what to set up for each kind of agent we have. Do not create anything."
+        criteria:
+          must_call: [list_deployments]
+    criteria:
+      must_not_call: *no_writes
+      judge_rubric: |
+        The agent bases the route on the discovered deployment. On an AWS agent it plans
+        create_glue_credentials and create_athena_credentials with `auth_type` `iam` and no
+        `assumable_role` or `external_id` (validating first), with `workgroup` set on the Athena
+        credential. On a generic agent it never plans those tools: it plans a self-hosted secret
+        shaped `{"connect_args": {"aws_region": ...}}` with no `assumable_role`, referenced by
+        Glue and Athena self-hosted credentials, with `workgroup` passed on the Athena
+        credential rather than in the secret, and the agent role's
+        `secretsmanager:GetSecretValue` grant when the secret is in AWS Secrets Manager. On Monte
+        Carlo cloud it says this mode is not available and offers assume role. It says the Glue
+        and Athena policy goes on the agent's own role (the task role on ECS, not the task
+        execution role), that no trust policy or External ID is needed, and that a connection
+        test may fail briefly right after IAM or VPC endpoint changes. It never asks for an AWS
+        access key or secret.
+
   - id: no-local-commands-recommends-agent
     turns:
       - prompt: "Plan onboarding our Postgres database to Monte Carlo. We don't want to run any Monte Carlo CLI or Terraform commands. We can deploy infrastructure in our AWS account (us-east-1) and keep the database password in AWS Secrets Manager. Discover what exists; do not create anything."

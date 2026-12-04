@@ -313,6 +313,83 @@ class ModelComparisonFindingsTests(unittest.TestCase):
         self.assertIn("implicitDeny", body)
 
 
+class GlueAthenaAuthModesTests(unittest.TestCase):
+    """Glue and Athena connect with IAM assume role or IAM on the collection agent's own role
+    (YET-3901). `iam` with credentials Monte Carlo holds needs an AWS agent; a generic agent uses a
+    self-hosted secret whose `connect_args` has no role for the agent's own role."""
+
+    SKILL = ModelComparisonFindingsTests.SKILL
+    CONNECTION_INPUTS = ModelComparisonFindingsTests.CONNECTION_INPUTS
+
+    def section(self):
+        return self.CONNECTION_INPUTS.split("## Glue and Athena: authentication modes", 1)[1].split(
+            " ## Common mistakes ", 1)[0]
+
+    def test_skill_routes_glue_and_athena_to_the_modes_section(self):
+        self.assertIn("**Glue and Athena.**", self.SKILL)
+        self.assertIn("*Glue and Athena: authentication modes*", self.SKILL)
+
+    def test_typed_tools_take_auth_type(self):
+        section = self.section()
+        for value in ("`iam_assume_role`", "`iam`", 'auth_type="iam"'):
+            self.assertIn(value, section)
+        for tool in ("create_glue_credentials", "create_athena_credentials",
+                     "validate_glue_credentials", "update_athena_credentials"):
+            self.assertIn(tool, section)
+        self.assertIn('create_glue_credentials(auth_type="iam", aws_region="<region>")', section)
+
+    def test_iam_needs_an_aws_agent(self):
+        section = self.section()
+        self.assertIn("aws_iam_requires_agent", section)
+        self.assertIn("a generic agent reads only self-hosted credentials", section)
+
+    def test_secret_shape_and_athena_fields(self):
+        section = self.section()
+        self.assertIn('"connect_args"', section)
+        for key in ("aws_region", "assumable_role", "external_id", "ssl_options"):
+            self.assertIn(f"`{key}`", section)
+        self.assertIn("the Athena `workgroup` and `catalog` are NOT secret keys", section)
+        self.assertIn('connection_type="athena"', section)
+
+    def test_permissions_endpoints_and_propagation(self):
+        section = self.section()
+        for action in ("glue:GetCatalogs", "glue:GetDatabases", "athena:StartQueryExecution",
+                       "athena:ListWorkGroups", "s3:PutObject", "secretsmanager:GetSecretValue",
+                       "com.amazonaws.<region>.secretsmanager"):
+            self.assertIn(action, section)
+        self.assertIn("a test can fail for a short time right after the customer changes IAM",
+                      section)
+
+    def test_api_supports_iam_even_where_a_page_says_ui_only(self):
+        self.assertIn("The REST API v2 and the MCP tools take `auth_type=\"iam\"`",
+                      self.CONNECTION_INPUTS)
+
+    def test_cli_auth_type_is_version_dependent(self):
+        section = self.section()
+        self.assertIn("only in versions that include `--auth-type`", section)
+        self.assertIn("NEVER emit a flag that `--help` does not list", section)
+
+    def test_assumable_role_alone_switches_an_iam_credential(self):
+        self.assertIn("an `assumable_role` alone switches an `iam` credential to "
+                      "`iam_assume_role`", self.section())
+
+    def test_assume_role_uses_the_global_sts_endpoint_by_default(self):
+        section = self.section()
+        self.assertIn("by default through the global STS endpoint `sts.amazonaws.com`", section)
+        self.assertIn("AWS_STS_REGIONAL_ENDPOINTS=regional", section)
+        self.assertIn("EKS IRSA", section)
+
+    def test_generic_agent_outside_aws_uses_its_configured_identity(self):
+        section = self.section()
+        self.assertIn("A generic agent outside AWS has no AWS role of its own", section)
+        self.assertIn("Asking for an AWS access key or secret to send to Monte Carlo", section)
+
+    def test_common_mistakes_match_the_cli_auth_type_rule(self):
+        section = self.section()
+        self.assertNotIn("without `--role` for the agent's role", section)
+        self.assertIn("`--role` or `--external-id` with `--auth-type iam`", section)
+
+
 class BiConnectionTests(unittest.TestCase):
     """Tableau, Looker and Power BI connect through a BI container, not a warehouse."""
 

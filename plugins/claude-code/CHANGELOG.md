@@ -5,11 +5,17 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Claude Code will
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.34.4] - 2026-12-03
+## [1.34.5] - 2026-12-03
 
 ### Changed
 
 - Onboarding: Redshift covers three authentication modes: username and password, IAM (the agent's own role) and IAM assume role. The connection-inputs reference says which mode works on which deployment, the self-hosted secret's `connect_args` keys for IAM, the IAM action per target (provisioned with or without a database user, Serverless), the assume-role trust and External ID, creating the `IAMR:<role name>` user double-quoted, the region and cluster or workgroup that PrivateLink and custom hosts need, the minimum agent versions (1.15.2, generic 0.6.1) and the validation errors. Monte Carlo-held IAM credentials are not offered through the typed tools yet: the skill routes IAM to a self-hosted secret or the UI connection form.
+
+## [1.34.4] - 2026-12-03
+
+### Changed
+
+- Onboarding: Glue and Athena cover two authentication modes: IAM assume role (the default) and IAM on the collection agent's own role. The connection-inputs reference says which mode works on which deployment (`auth_type` `iam` on `create_glue_credentials` / `create_athena_credentials` only with an AWS agent, refused elsewhere with `aws_iam_requires_agent`; a generic agent uses a self-hosted secret whose `connect_args` has no `assumable_role` for its own role), that the Athena `workgroup` and `catalog` are credential fields rather than secret keys, the IAM permissions and VPC endpoints per connection (plus `secretsmanager:GetSecretValue` for a secret in AWS Secrets Manager), the connection test's permission checks and its short delay after IAM or endpoint changes, and the validation errors. The API and MCP tools take `auth_type` `iam` even where a docs page says UI only; the CLI takes it only in versions whose `--help` lists `--auth-type`; and assuming a role calls the global STS endpoint by default, which a regional STS VPC endpoint does not cover unless the agent sets `AWS_STS_REGIONAL_ENDPOINTS=regional`.
 
 ## [1.34.3] - 2026-12-02
 

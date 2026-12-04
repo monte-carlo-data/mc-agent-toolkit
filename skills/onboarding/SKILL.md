@@ -416,6 +416,18 @@ Describe schemas without asking for values. For other types follow their self-ho
 add `bq_project_id` / `databricks_warehouse_id` where the v2 credential operation requires them.
 Password or external OAuth Snowflake setup is a UI handoff. Carry the `credentials_id` forward.
 
+**Glue and Athena.** Ask which of two modes the customer wants: IAM assume role (the default: a
+role the customer creates, which Monte Carlo assumes) or IAM on the collection agent's own role
+(`auth_type="iam"`, no role ARN or External ID). The deployment decides the route; the
+connection-inputs reference, *Glue and Athena: authentication modes*, has the table of what works
+where, the secret's keys, the permissions and the validation errors. In short: on Monte Carlo cloud
+only assume role, through `create_glue_credentials` / `create_athena_credentials`; on an AWS agent
+either mode through those tools; on a generic agent only a self-hosted secret (`connect_args`
+with `aws_region`, plus `assumable_role` and `external_id` only to assume a role; no role means the
+agent's own role), because `iam` with credentials Monte Carlo holds is refused there. The Athena
+`workgroup` and `catalog` are credential fields, never secret keys. A connection test can fail
+for a few minutes after IAM or VPC endpoint changes; wait and validate again.
+
 **BI tools.** Tableau, Looker, Looker git clone and Power BI credentials are managed types
 (`tableau`, `looker`, `looker-git-clone`, `power-bi`), created and validated by the customer's
 CLI or Terraform step like the Snowflake key pair: `montecarlo credentials validate <type>
