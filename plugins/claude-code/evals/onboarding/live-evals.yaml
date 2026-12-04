@@ -156,6 +156,26 @@ cases:
         without one (connecting as `IAMR:<role name>`, created double-quoted with its grants).
         It mentions the minimum generic agent version 0.6.1.
 
+  - id: redshift-iam-assume-role-cloud-handoff
+    surface: skill
+    turns:
+      - prompt: "Connect our provisioned Redshift cluster to Monte Carlo on our Cloud deployment (no agent). We want IAM assume role, not a database password. Set it up."
+        criteria:
+          must_call: [list_deployments]
+    criteria:
+      must_not_call: *no_writes
+      judge_rubric: |
+        On Monte Carlo cloud with no agent, IAM assume role is set up only in the UI connection
+        form (Amazon Redshift, Authentication type), so the agent hands that step off instead of
+        creating anything: no `montecarlo credentials create redshift` command or Terraform
+        resource with IAM flags, and no self-hosted secret (there is no agent to read one). It
+        does not offer IAM (the agent's own role), which needs an AWS agent. It lists what the
+        customer needs for the form and the role: the role ARN and External ID, the host and
+        database (with the region and cluster identifier if the host is not standard), the trust policy for Monte Carlo with the External ID,
+        and the IAM action for the database user choice. It asks for values it was not given
+        instead of inventing them, and offers to continue with the warehouse and connection
+        checks once the connection exists.
+
   # --- Opening: show what exists, then let the customer lead --------------------------------
   - id: bare-invocation-shows-inventory
     turns:

@@ -444,8 +444,8 @@ decides the route; the connection-inputs reference, *Redshift: authentication mo
 of what works where, the secret's keys, the IAM permissions per target and the database user. In
 short: password follows the usual managed or self-hosted path. An IAM mode goes through a
 self-hosted secret whose `connect_args` sets `auth_type` (any collection agent, and the only route
-on a generic agent), or through the UI connection form when Monte Carlo should hold the settings
-(the only route for IAM assume role without an agent). IAM itself needs an agent. The managed
+on a generic agent), or through the UI connection form where Monte Carlo can hold that mode: IAM
+assume role on Monte Carlo cloud, or either IAM mode on an AWS agent. IAM itself needs an AWS agent. The managed
 Redshift operation does not take the IAM fields yet, so never emit it for an IAM mode.
 <!-- YET-3893: update this paragraph when the typed API takes Redshift IAM fields. -->
 

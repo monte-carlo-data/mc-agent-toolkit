@@ -474,3 +474,21 @@ class RedshiftAuthModesTests(unittest.TestCase):
         self.assertIn("**1.15.2**", section)
         self.assertIn("**0.6.1**", section)
         self.assertIn("montecarlodata/agent:0.6.1-generic", section)
+
+    def test_ui_handoff_only_where_monte_carlo_can_hold_the_mode(self):
+        section = self.section()
+        self.assertIn("only where Monte Carlo can hold that mode: IAM assume role on Monte Carlo "
+                      "cloud, or IAM or IAM assume role on an AWS agent", section)
+        self.assertIn("NEVER offer the UI form for IAM on Monte Carlo cloud, or for any mode on a "
+                      "generic agent", section)
+        self.assertNotIn("when the customer wants Monte Carlo to hold the settings", section)
+        self.assertIn("IAM assume role on Monte Carlo cloud, or either IAM mode on an AWS agent",
+                      self.SKILL)
+
+    def test_private_agent_reads_a_secrets_manager_secret(self):
+        self.assertIn("When the self-hosted secret is in AWS Secrets Manager, it also needs "
+                      "`com.amazonaws.<region>.secretsmanager` in the secret's region",
+                      self.section())
+
+    def test_password_credentials_take_no_role(self):
+        self.assertIn("`not_allowed_with_password`", self.section())

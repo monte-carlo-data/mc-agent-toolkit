@@ -293,15 +293,19 @@ the UI only" and "or the connection form in the UI" above, and the first rule be
 operation. Check `list_connection_types` and reference/api/credentials.md for it first. -->
 
 - **CRITICAL: Monte Carlo-held IAM credentials cannot be created through these tools yet.** The
-  managed Redshift operation (`montecarlo credentials create redshift`, its Terraform resource, the
-  REST API) takes only a user and password today. NEVER emit it with IAM flags or arguments that
-  `--help` or the provider schema does not list. For IAM or IAM assume role, offer instead:
+  managed Redshift operation these tools offer (`montecarlo credentials create redshift`, its
+  Terraform resource) takes only a user and password. NEVER emit it with IAM flags or arguments
+  that `--help`, the provider schema or reference/api/credentials.md does not list. For IAM or IAM
+  assume role, offer instead, by the table above:
   - with a collection agent (AWS or generic): a self-hosted secret whose `connect_args` sets
     `auth_type`, below, registered with a `create_<store>_credentials` tool as for any self-hosted
     type;
-  - with no agent, or when the customer wants Monte Carlo to hold the settings: the connection form
-    in the UI (Settings → Integrations → Add → Amazon Redshift → **Authentication type**). Hand that
+  - the connection form in the UI (Settings → Integrations → Add → Amazon Redshift →
+    **Authentication type**), only where Monte Carlo can hold that mode: IAM assume role on Monte
+    Carlo cloud, or IAM or IAM assume role on an AWS agent (or proxied agent on AWS). Hand that
     step off, then continue with the warehouse and connection checks once it exists.
+  - NEVER offer the UI form for IAM on Monte Carlo cloud, or for any mode on a generic agent: the
+    connection would be refused (next two rules).
 - **CRITICAL: IAM (the agent's own role) is never available without an agent.** On Monte Carlo
   cloud, and with Monte Carlo-held credentials on a generic agent, the API refuses it with
   `REDSHIFT_IAM_REQUIRES_AGENT`. Offer IAM assume role on Monte Carlo cloud, or the self-hosted
@@ -417,7 +421,9 @@ NEVER parse them out of a non-standard host.
 
 An agent without internet access also needs interface VPC endpoints, with private DNS, for
 `com.amazonaws.<region>.redshift` (provisioned) or `com.amazonaws.<region>.redshift-serverless`, and
-`com.amazonaws.<region>.sts` for IAM assume role, in the cluster's or workgroup's region.
+`com.amazonaws.<region>.sts` for IAM assume role, in the cluster's or workgroup's region. When the
+self-hosted secret is in AWS Secrets Manager, it also needs `com.amazonaws.<region>.secretsmanager`
+in the secret's region, or the agent cannot read its own secret.
 
 ### Redshift checklist
 
@@ -456,7 +462,10 @@ error has occurred during validation". Read that one. The agent's own logs redac
 - Emitting `montecarlo credentials create redshift` or a Terraform resource with IAM flags or
   arguments that do not exist, instead of the self-hosted secret or the UI.
 - Offering IAM on Monte Carlo cloud. Only IAM assume role works there.
-- Creating Monte Carlo-held Redshift credentials for a generic agent.
+- Creating Monte Carlo-held Redshift credentials for a generic agent, or sending a generic-agent
+  customer to the UI form for them.
+- Sending `assumable_role` or `external_id` with password credentials: they belong to IAM assume
+  role only, and the API refuses them with password (`not_allowed_with_password`).
 - A secret with `"auth_type": "iam"` and an `assumable_role`: rejected before any AWS call.
 - Leaving `aws_region` or the cluster identifier / workgroup name out of a secret because the host
   is standard.
