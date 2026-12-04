@@ -464,8 +464,12 @@ error has occurred during validation". Read that one. The agent's own logs redac
 - Offering IAM on Monte Carlo cloud. Only IAM assume role works there.
 - Creating Monte Carlo-held Redshift credentials for a generic agent, or sending a generic-agent
   customer to the UI form for them.
-- Sending `assumable_role` or `external_id` with password credentials: they belong to IAM assume
-  role only, and the API refuses them with password (`not_allowed_with_password`).
+- Giving a role ARN (`assumable_role`) or External ID with password or IAM: both go only with IAM
+  assume role. With IAM in the UI connection form, Monte Carlo refuses them ("An assumable role and
+  external ID can only be set with IAM assume role authentication."); in a secret, see the next entry.
+  With password they are never used, so leave them out.
+  <!-- YET-3893: the typed REST API v2 also refuses them with password, as `not_allowed_with_password`.
+  Name that code here only once these tools call that API for Redshift. -->
 - A secret with `"auth_type": "iam"` and an `assumable_role`: rejected before any AWS call.
 - Leaving `aws_region` or the cluster identifier / workgroup name out of a secret because the host
   is standard.

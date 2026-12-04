@@ -490,5 +490,13 @@ class RedshiftAuthModesTests(unittest.TestCase):
                       "`com.amazonaws.<region>.secretsmanager` in the secret's region",
                       self.section())
 
-    def test_password_credentials_take_no_role(self):
-        self.assertIn("`not_allowed_with_password`", self.section())
+    def test_role_and_external_id_go_only_with_assume_role(self):
+        section = self.section()
+        self.assertIn("An assumable role and external ID can only be set with IAM assume role "
+                      "authentication.", section)
+        self.assertIn("With password they are never used, so leave them out.", section)
+        # The REST v2 reason code is named only under the YET-3893 marker, not as a live error.
+        mistakes = section.split("Common mistakes (Redshift)", 1)[1]
+        self.assertNotIn("the API refuses them with password", mistakes)
+        self.assertIn("<!-- YET-3893: the typed REST API v2 also refuses them with password, as "
+                      "`not_allowed_with_password`.", section)
