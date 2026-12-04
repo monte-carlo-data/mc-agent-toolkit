@@ -423,9 +423,10 @@ class BiConnectionTests(unittest.TestCase):
 
 class RedshiftAuthModesTests(unittest.TestCase):
     """Redshift connects with a password, IAM (the agent's own role) or IAM assume role (YET-3892).
-    These tools' managed Redshift operation takes only a user and password until the generated
-    API reference exposes the IAM fields (YET-3893), so IAM goes through a self-hosted secret or
-    the UI, and the guidance must say what each mode needs."""
+    These tools' managed Redshift operation takes only a user and password until, per output
+    mode (MCP tool, CLI, Terraform), its generated operation lists the IAM fields (YET-3893), so
+    IAM goes through a self-hosted secret or the UI, and the guidance must say what each mode
+    needs."""
 
     SKILL = ModelComparisonFindingsTests.SKILL
     CONNECTION_INPUTS = ModelComparisonFindingsTests.CONNECTION_INPUTS
@@ -507,10 +508,16 @@ class RedshiftAuthModesTests(unittest.TestCase):
         self.assertIn("the monolith's REST API v2 already takes the Redshift IAM fields; what "
                       "these tools lack is the generated operation", section)
         self.assertNotIn("when the typed REST API v2 (and the MCP", section)
+        self.assertIn("Update this per output mode (MCP tool, CLI, Terraform), and only for an "
+                      "output whose generated operation lists", section)
+        self.assertIn("The rule stays for every output that does not list the fields yet.",
+                      section)
 
     def test_requires_agent_refusal_comes_before_the_connection_check(self):
         section = self.section()
         before, table = section.split("| Message contains | Cause and fix |", 1)
         self.assertIn("Before any check runs, Monte Carlo refuses IAM", before)
         self.assertIn("REDSHIFT_IAM_REQUIRES_AGENT", before)
+        self.assertIn("Use IAM assume role on Monte Carlo cloud, or a self-hosted secret on a "
+                      "generic agent.", before)
         self.assertNotIn("REDSHIFT_IAM_REQUIRES_AGENT", table.split("Common mistakes", 1)[0])

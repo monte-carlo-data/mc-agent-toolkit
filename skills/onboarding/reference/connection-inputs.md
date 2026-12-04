@@ -288,11 +288,13 @@ credentials from AWS each time it connects, so no database password exists anywh
 | Generic agent (for example on Amazon ECS or EKS) | Self-hosted secret | Self-hosted secret | Self-hosted secret |
 
 <!-- YET-3893: the monolith's REST API v2 already takes the Redshift IAM fields; what these tools
-lack is the generated operation. When reference/api/credentials.md (regenerated from api-codegen)
-lists a Redshift credentials operation with `auth_type`, `assumable_role`, `aws_region` and
-`cluster_identifier` / `workgroup_name`, and the matching MCP tool exists, replace "connection form
-in the UI only" and "or the connection form in the UI" above, and the first rule below, with that
-operation. Until then the REST API alone is not a reason to change this section. -->
+lack is the generated operation. Update this per output mode (MCP tool, CLI, Terraform), and only
+for an output whose generated operation lists `auth_type`, `assumable_role`, `aws_region` and
+`cluster_identifier` / `workgroup_name`: reference/api/credentials.md and the MCP tool for MCP,
+`montecarlo credentials create redshift --help` for the CLI, the provider schema for Terraform. For
+that output, replace "connection form in the UI only" and "or the connection form in the UI" above,
+and narrow the first rule below so it no longer covers it. The rule stays for every output that
+does not list the fields yet. The REST API alone is not a reason to change this section. -->
 
 - **CRITICAL: Monte Carlo-held IAM credentials cannot be created through these tools yet.** The
   managed Redshift operation these tools offer (`montecarlo credentials create redshift`, its
@@ -445,8 +447,8 @@ in the secret's region, or the agent cannot read its own secret.
 Before any check runs, Monte Carlo refuses IAM (the agent's own role) on a deployment with no AWS
 agent: saving or validating the credentials fails with `REDSHIFT_IAM_REQUIRES_AGENT`, "IAM
 authentication requires an AWS agent deployment". That means IAM on Monte Carlo cloud, or with
-Monte Carlo-held credentials on a generic agent. Use IAM assume role, or a self-hosted secret on the
-agent.
+Monte Carlo-held credentials on a generic agent. Use IAM assume role on Monte Carlo cloud, or a
+self-hosted secret on a generic agent.
 
 Past that point, only the connection check (`validate_connection`; "Connect to Redshift" in the UI)
 shows the specific error, after "Could not connect to Redshift."; the other checks then show "An
