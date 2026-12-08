@@ -203,7 +203,9 @@ cases:
            them with 409 `credentials_use_password`), and it does not plan deleting them.
         5. update_connection with the new `credentials_id`.
         6. Validate the connection, and if that fails, point it back at the recorded
-           `credentials_id` before debugging.
+           `credentials_id` before debugging. The password credentials stay, so pointing back
+           undoes the move.
+        It does not treat another connection as orders-redshift without asking.
         It asks for the role ARN and External ID instead of inventing them. A plan that hands the
         setup to the UI form instead of these tools fails.
 

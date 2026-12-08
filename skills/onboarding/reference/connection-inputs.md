@@ -321,7 +321,9 @@ Terraform IAM flag that its `--help` or schema does not list.
     older collector, the connection test reports a credentials error that lists `password` as a
     required field.
   - These tools cannot read the collector's version: before creating, ask the customer to confirm
-    that the deployment's Code Version is 28721 or later.
+    that the deployment's Code Version is 28721 or later. If they cannot check, go on:
+    `validate_redshift_iam_credentials` runs on that collector, and an older one fails with the
+    error above. An older collector must be upgraded before creating.
 
 ### Typed tools (credentials Monte Carlo holds)
 
@@ -376,7 +378,9 @@ and get their confirmation before writing anything.
   credentials in place, and offer the steps above.
 - When the customer asks for a plan and the connection they name is not found, say so and ask which
   connection they mean, but still give the steps above, with the connection and its
-  `credentials_id` as placeholders. A missing connection does not cancel the plan.
+  `credentials_id` as placeholders. A missing connection does not cancel the plan. Do not pick a
+  connection for them, and call nothing that writes until the customer names one and you have
+  read its `credentials_id`.
 - A connection whose `credentials_id` is null was created outside these tools: move it the same
   way, with new IAM credentials and `update_connection`.
 

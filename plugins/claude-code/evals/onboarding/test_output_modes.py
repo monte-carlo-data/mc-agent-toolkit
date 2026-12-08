@@ -545,5 +545,10 @@ class RedshiftAuthModesTests(unittest.TestCase):
                       self.SKILL)
 
     def test_plan_survives_a_missing_connection_and_names_the_collector(self):
-        self.assertIn("A missing connection does not cancel the plan.", self.section())
-        self.assertIn("Code Version is 28721 or later", self.SKILL)
+        section = self.section()
+        for text in (section, self.SKILL):
+            self.assertIn("missing connection does not cancel the plan.", text)
+            self.assertIn("call nothing that writes until the customer names one", text)
+            self.assertIn("Code Version is 28721 or later", text)
+            self.assertIn("an older one fails with", text)
+        self.assertIn("ask which connection they mean", section)

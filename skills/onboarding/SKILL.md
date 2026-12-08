@@ -448,13 +448,17 @@ self-hosted path; the Redshift IAM tools never take a password. Either IAM mode 
 Monte Carlo holds goes through `validate_redshift_iam_credentials`, then
 `create_redshift_iam_credentials`: IAM assume role on Monte Carlo cloud or an AWS agent, IAM only on
 an AWS agent. Before creating, ask the customer to confirm the deployment's data collector
-Code Version is 28721 or later. On a generic agent, every mode is a self-hosted secret. To move an existing
+Code Version is 28721 or later. If they cannot check, go on: the validate runs on that collector,
+and an older one fails with a credentials error that lists `password` as required; an older
+collector must be upgraded before creating. On a generic agent, every mode is a self-hosted secret. To move an existing
 connection from password to IAM, create new IAM credentials and repoint the connection with
 `update_connection`, after validating and confirming with the customer, and record the old
 `credentials_id` first so a failed move can be pointed back; the reference has the steps (read
 *Changing an existing Redshift connection* there). Asked to plan that move for a connection this
 account does not show, say so and ask which one is meant, but still give those steps with
-placeholders: a missing connection does not cancel the plan.
+placeholders: a missing connection does not cancel the plan. Do not pick a connection for them,
+and call nothing that writes until the customer names one and you have read its
+`credentials_id`.
 
 ## Step 3: The warehouse, or the BI container
 
