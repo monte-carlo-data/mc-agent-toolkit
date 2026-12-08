@@ -423,8 +423,8 @@ class BiConnectionTests(unittest.TestCase):
 
 class RedshiftAuthModesTests(unittest.TestCase):
     """Redshift connects with a password, IAM (the agent's own role) or IAM assume role (YET-3892).
-    Since YET-3945, Monte Carlo-held IAM credentials go through the Redshift IAM tools, which take
-    no password; password stays a CLI or Terraform step or a self-hosted secret."""
+    Monte Carlo-held IAM credentials go through the Redshift IAM tools, which take no password;
+    password stays a CLI or Terraform step or a self-hosted secret."""
 
     SKILL = ModelComparisonFindingsTests.SKILL
     CONNECTION_INPUTS = ModelComparisonFindingsTests.CONNECTION_INPUTS
@@ -526,3 +526,20 @@ class RedshiftAuthModesTests(unittest.TestCase):
                       "authentication.", section)
         self.assertIn("With password they are never used, so leave them out.", section)
         self.assertNotIn("not_allowed_with_password", section)
+
+    def test_repoint_has_a_way_back(self):
+        section = self.section()
+        self.assertIn("Record the connection's current `credentials_id` (from `get_connection`): it "
+                      "is the way back.", section)
+        self.assertIn("relay the errors and stop: nothing is created and the connection is "
+                      "untouched.", section)
+        self.assertIn("point the connection back at once with `update_connection(connection_id, "
+                      "credentials_id=<recorded id>)`", section)
+        self.assertIn("The yes comes after the validation result is shown, even when the plan was "
+                      "approved earlier.", section)
+
+    def test_ui_fallback_when_the_tools_are_not_served(self):
+        self.assertIn("If this session does not serve the Redshift IAM tools, hand those cells off "
+                      "to the UI form", self.section())
+        self.assertIn("`validate_redshift_iam_credentials` for `create_redshift_iam_credentials`",
+                      self.SKILL)

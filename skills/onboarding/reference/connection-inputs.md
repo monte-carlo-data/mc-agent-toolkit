@@ -288,11 +288,13 @@ credentials from AWS each time it connects, so no database password exists anywh
 | Generic agent (for example on Amazon ECS or EKS) | Self-hosted secret | Self-hosted secret | Self-hosted secret |
 
 The UI connection form (Settings → Integrations → Add → Amazon Redshift → **Authentication type**)
-covers the same Monte Carlo-held cells, for a customer who prefers it.
+covers the same Monte Carlo-held cells, for a customer who prefers it. **If this session does not
+serve the Redshift IAM tools, hand those cells off to the UI form**; never fall back to a CLI or
+Terraform IAM flag that its `--help` or schema does not list.
 
 - **CRITICAL: the Redshift IAM tools take no password.** `create_redshift_iam_credentials`, its
   validate and update take `auth_type` `iam` or `iam_assume_role` only; a `password` field or
-  `auth_type="password"` is refused (422). For password, Monte Carlo-held credentials are the
+  `auth_type="password"` is refused (`auth_type` takes only `iam` or `iam_assume_role`). For password, Monte Carlo-held credentials are the
   managed CLI or Terraform step the customer runs (`montecarlo credentials create redshift` or its
   provider resource, with the password handled as rule 6 says), a self-hosted secret on an agent, or
   the UI form. NEVER pass a password through any tool.
@@ -318,13 +320,14 @@ covers the same Monte Carlo-held cells, for a customer who prefers it.
     The customer reads it as the deployment's **Code Version** under Settings → Deployments. On an
     older collector, the connection test reports a credentials error that lists `password` as a
     required field.
-  - Check the reused deployment in discovery, and say which version it needs before creating.
+  - These tools cannot read the collector's version: before creating, ask the customer to confirm
+    that the deployment's Code Version is 28721 or later.
 
 ### Typed tools (credentials Monte Carlo holds)
 
 | Tool | Arguments | Rules |
 |---|---|---|
-| `validate_redshift_iam_credentials` | the create's arguments plus `deployment_id` | Run it first, from the deployment the connection will use, and read the run with `get_validation_run` as for any validate. Creates nothing. |
+| `validate_redshift_iam_credentials` | the create's arguments plus `deployment_id` | Run it first, from the deployment the connection will use, and read the run with `get_validation_run`. Create only when every validation has `passed: true`; if any has `passed: false`, relay its errors and stop before creating anything. Creates nothing. |
 | `create_redshift_iam_credentials` | `host`, `port`, `db_name`, `auth_type`; optional `user`, `assumable_role`, `external_id`, `aws_region`, `cluster_identifier` or `workgroup_name`, `ssl_*` | `iam_assume_role`: `assumable_role` required, `external_id` when the trust policy requires one. `iam`: send neither. Leaving `user` out signs in as the IAM identity (`IAMR:<role name>`). `aws_region` and `cluster_identifier` / `workgroup_name` are derived from a standard host; send them for any other host. Then `create_connection` on a Redshift warehouse. |
 | `validate_redshift_iam_credentials_change` | `credentials_id`, `deployment_id`, `auth_type` plus the fields to change | Credentials already on an IAM mode only. Changes nothing. |
 | `update_redshift_iam_credentials` | `credentials_id`, `auth_type` plus the fields to change | Credentials already on an IAM mode only. `auth_type` is required: send the current mode to keep it. `iam` removes the stored role and External ID. A field sent as null is cleared, except `host`, `port` and `db_name`. Every connection using the credentials picks up the change at once. |
@@ -343,18 +346,29 @@ A live connection keeps collecting while you work, so validate a change, show it
 and get their confirmation before writing anything.
 
 - **CRITICAL: validate, show the result, and get the customer's yes before changing a live
-  connection or its credentials.** `update_redshift_iam_credentials` changes every connection that
+  connection or its credentials.** The yes comes after the validation result is shown, even when
+  the plan was approved earlier. `update_redshift_iam_credentials` changes every connection that
   uses the credentials at once; `list_connections` shows which ones do.
 - Read the current credentials with `get_credentials`, using the connection's `credentials_id`.
-  Their `auth_type` says which path applies.
-- **Credentials already on `iam` or `iam_assume_role`:** `validate_redshift_iam_credentials_change`,
-  then, after the customer confirms, `update_redshift_iam_credentials`.
+  Their `auth_type` says which path applies. Keep that output: it is what you restore if the
+  change fails.
+- **Credentials already on `iam` or `iam_assume_role`:**
+  1. `validate_redshift_iam_credentials_change`. If any validation has `passed: false`, relay the
+     errors and stop; nothing has changed.
+  2. Show the result; after the customer's yes, `update_redshift_iam_credentials`.
+  3. Validate each connection that uses the credentials (Step 5). If one fails, tell the customer
+     at once and offer to restore the saved values with `update_redshift_iam_credentials`.
 - **Credentials on `password` (moving the connection to IAM):** the IAM update and its validate
   refuse them with 409 `credentials_use_password`, so leave them as they are and instead:
-  1. `validate_redshift_iam_credentials` with the new IAM fields and the connection's deployment.
-  2. After the customer confirms, `create_redshift_iam_credentials`.
-  3. `update_connection(connection_id, credentials_id=<new id>)` to point the connection at them.
-  4. Validate the connection (Step 5).
+  1. Record the connection's current `credentials_id` (from `get_connection`): it is the way back.
+  2. `validate_redshift_iam_credentials` with the new IAM fields and the connection's deployment.
+     If any validation has `passed: false`, relay the errors and stop: nothing is created and the
+     connection is untouched.
+  3. Show the result; after the customer's yes, `create_redshift_iam_credentials`.
+  4. `update_connection(connection_id, credentials_id=<new id>)` to point the connection at them.
+  5. Validate the connection (Step 5). If any validation fails, point the connection back at once
+     with `update_connection(connection_id, credentials_id=<recorded id>)`, tell the customer, and
+     only then debug the IAM setup. Offer `delete_credentials` on the new id once nothing uses it.
 
   The password credentials stay as they were, so pointing the connection back at their id undoes
   the move. Delete them only when the customer asks, once nothing uses them.
@@ -488,8 +502,9 @@ in the secret's region, or the agent cannot read its own secret.
 ### When an IAM connection fails validation
 
 Before any check runs, Monte Carlo refuses IAM (the agent's own role) on a deployment with no AWS
-agent: saving or validating the credentials fails with 409 `aws_iam_requires_agent` from the tools
-(`REDSHIFT_IAM_REQUIRES_AGENT`, "IAM authentication requires an AWS agent deployment", in the UI).
+agent: validating the credentials or creating the connection fails with 409
+`aws_iam_requires_agent` from the tools, and saving them in the UI fails with
+`REDSHIFT_IAM_REQUIRES_AGENT`, "IAM authentication requires an AWS agent deployment".
 That means IAM on Monte Carlo cloud, or with
 Monte Carlo-held credentials on a generic agent. Use IAM assume role on Monte Carlo cloud, or a
 self-hosted secret on a generic agent.
@@ -509,7 +524,7 @@ lines.
 | "unsupported 'auth_type'" | Use `password`, `iam` or `iam_assume_role`, lowercase. |
 | "'aws_region' is required", "exactly one of 'cluster_identifier' … or 'workgroup_name' …", "'assumable_role' is required with auth_type 'iam_assume_role'" | Add the key to the secret; wait up to 5 minutes for the agent's cache. |
 | 409 `credentials_use_password` from `update_redshift_iam_credentials` or `validate_redshift_iam_credentials_change` | The credentials use a password. Create new IAM credentials and repoint the connection (*Changing an existing Redshift connection*). |
-| A password field or `auth_type` `password` refused (422) by a Redshift IAM tool | Password goes through the CLI or Terraform step, a self-hosted secret or the UI. |
+| A password field or `auth_type` `password` refused by a Redshift IAM tool | Password goes through the CLI or Terraform step, a self-hosted secret or the UI. |
 | A credentials error listing `password` as a required field, with credentials Monte Carlo holds | Data collector older than 28721. |
 | `ConnectTimeoutError`, `EndpointConnectionError` | The agent cannot reach an AWS API: add the interface VPC endpoints above. |
 | Sign-in passes, permission checks fail | The database user lacks grants; for `IAMR:<role name>`, grant to the double-quoted name. |

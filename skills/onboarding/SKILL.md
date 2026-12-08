@@ -388,7 +388,8 @@ can read the secret, so hand over that grant first: read that section and hand o
 ask the customer to confirm it is applied; validating before the grant exists only fails.
 
 **Validate before creating.** Each self-hosted create has a matching validate that takes the same
-arguments plus `deployment_id`: `validate_aws_secrets_manager_credentials`, `validate_gcp_secret_manager_credentials`, `validate_azure_key_vault_credentials`, `validate_env_var_credentials`, `validate_file_credentials`. It creates nothing and
+arguments plus `deployment_id`: `validate_aws_secrets_manager_credentials`, `validate_gcp_secret_manager_credentials`, `validate_azure_key_vault_credentials`, `validate_env_var_credentials`, `validate_file_credentials`; Redshift's IAM modes have
+`validate_redshift_iam_credentials` for `create_redshift_iam_credentials`. It creates nothing and
 returns a run: read it with `get_validation_run` as in Step 5, and create only when every validation
 has `passed: true`. If any has `passed: false`, relay its errors' `friendly_message` and
 `resolution` and stop before creating anything. A failure here is almost always the agent's access
