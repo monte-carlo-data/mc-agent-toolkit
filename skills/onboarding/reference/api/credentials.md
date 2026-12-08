@@ -13,7 +13,7 @@ Credentials are returned oldest first. Each entry says what connection type it i
 where its secret lives. Get one by id to see the other fields of its kind.
 
 - **Effect:** read-only.
-- **Pairs with:** `create_airflow_credentials`, `create_athena_credentials`, `validate_athena_credentials`, `validate_athena_credentials_change`, `create_glue_credentials`, `validate_glue_credentials`, `validate_glue_credentials_change`, `create_hive_credentials`, `create_hive_s3_credentials`, `create_s3_credentials`, `create_aws_secrets_manager_credentials`, `validate_aws_secrets_manager_credentials`, `validate_aws_secrets_manager_credentials_change`, `create_azure_key_vault_credentials`, `validate_azure_key_vault_credentials`, `validate_azure_key_vault_credentials_change`, `create_env_var_credentials`, `validate_env_var_credentials`, `validate_env_var_credentials_change`, `create_file_credentials`, `validate_file_credentials`, `validate_file_credentials_change`, `create_gcp_secret_manager_credentials`, `validate_gcp_secret_manager_credentials`, `validate_gcp_secret_manager_credentials_change`, `get_credentials`.
+- **Pairs with:** `create_airflow_credentials`, `create_athena_credentials`, `validate_athena_credentials`, `validate_athena_credentials_change`, `create_glue_credentials`, `validate_glue_credentials`, `validate_glue_credentials_change`, `create_hive_credentials`, `create_hive_s3_credentials`, `create_redshift_iam_credentials`, `validate_redshift_iam_credentials`, `validate_redshift_iam_credentials_change`, `create_s3_credentials`, `create_aws_secrets_manager_credentials`, `validate_aws_secrets_manager_credentials`, `validate_aws_secrets_manager_credentials_change`, `create_azure_key_vault_credentials`, `validate_azure_key_vault_credentials`, `validate_azure_key_vault_credentials_change`, `create_env_var_credentials`, `validate_env_var_credentials`, `validate_env_var_credentials_change`, `create_file_credentials`, `validate_file_credentials`, `validate_file_credentials_change`, `create_gcp_secret_manager_credentials`, `validate_gcp_secret_manager_credentials`, `validate_gcp_secret_manager_credentials_change`, `get_credentials`.
 - **Paging:** one page per call; pass `next_cursor` back as `cursor` for the next page.
 
 ### Arguments
@@ -641,6 +641,247 @@ Returns the credentials after the change. Response fields: id, connection_type, 
 - Authentication credentials are missing or invalid.
 - The request was authenticated, but the caller is not allowed to perform this operation. Read `code` to tell the reasons apart: `account_frozen` means the account is paused, rather than that the caller lacks permission.
 - The credentials does not exist, or is not visible to the caller.
+- An argument is invalid; the error names the field.
+- Monte Carlo is busy or temporarily unavailable; the tool retries once after the wait Monte Carlo asks for.
+- An unexpected error prevented the request from being processed.
+
+## `create_redshift_iam_credentials`: Create Redshift IAM credentials
+
+Store how Monte Carlo signs in to Redshift with IAM, as credentials for a redshift connection. Takes the cluster or workgroup endpoint (`host`, `port`), the database (`db_name`), `auth_type` and the IAM fields. With `iam_assume_role`, send `assumable_role`, the ARN of a role in the customer's AWS account that the deployment assumes, plus `external_id` when the role's trust policy requires one. `iam_assume_role` works on the deployment Monte Carlo hosts and on one with an AWS collection agent. Use `iam`, with no `assumable_role` or `external_id`, when the customer gave the collection agent's own AWS role access to Redshift. `iam` works only on a deployment with an AWS collection agent: create_connection and the validates refuse it on any other deployment, including the one Monte Carlo hosts and one with a generic agent. A generic agent reads only self-hosted credentials. `user` is optional: without one, Monte Carlo signs in as the IAM identity. Send `cluster_identifier` or `workgroup_name`, not both, when `host` is not a standard Redshift endpoint. Takes no password. A customer who signs in with a password either creates the credentials with the Monte Carlo CLI or Terraform, or keeps the password in their own secret store and references it with the create_<storage>_credentials operation list_connection_types names in `self_hosted_credentials_storages`. Self-hosted credentials need a deployment with a collection agent. Then call create_connection on a redshift warehouse. Refused once the account holds its limit of credentials.
+
+- **Effect:** creates; repeating it creates again.
+- **Pairs with:** `update_redshift_iam_credentials`, `list_credentials`.
+
+### Arguments
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `host` | `str` | yes | Hostname of the database endpoint. Between 1 and 255 characters. |
+| `port` | `int` | yes | Port the database listens on. Between 1 and 65535. |
+| `db_name` | `str` | yes | Redshift database to connect to. Between 1 and 200 characters. |
+| `auth_type` | one of `iam`, `iam_assume_role` | yes | How Monte Carlo signs in. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. `iam_assume_role` assumes `assumable_role` first. |
+| `ssl_ca_data` | `str` | no | PEM text of the CA certificate the server's certificate is checked against. Between 1 and 65536 characters. |
+| `ssl_disabled` | `bool` | no | Connect without TLS. |
+| `ssl_verify_cert` | `bool` | no | Check the server's certificate against the CA. |
+| `ssl_verify_identity` | `bool` | no | Check the certificate and that it names the host. |
+| `ssl_skip_cert_verification` | `bool` | no | Encrypt the connection without checking the server's certificate. |
+| `user` | `str` | no | Database user Monte Carlo signs in as. Required with `password`. Optional with `iam` and `iam_assume_role`: without one, Monte Carlo signs in as the IAM identity. Between 1 and 200 characters. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account to assume. Required with `iam_assume_role`, and refused with `password` and `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. Only with `iam_assume_role`, and refused with `password` and `iam`. Between 1 and 1224 characters. |
+| `aws_region` | `str` | no | AWS region of the cluster or workgroup, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint or a Redshift-managed VPC endpoint. Set it for any other host, such as a PrivateLink or DNS alias host. Refused with `password`. Between 1 and 64 characters. |
+| `cluster_identifier` | `str` | no | Provisioned cluster identifier, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint. Set it, or `workgroup_name`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `workgroup_name`. Refused with `password`. Between 1 and 64 characters. |
+| `workgroup_name` | `str` | no | Redshift Serverless workgroup name, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift Serverless endpoint. Set it, or `cluster_identifier`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `cluster_identifier`. Refused with `password`. Between 1 and 64 characters. |
+
+### Response
+
+Returns the new credentials. Response fields: id, connection_type, storage_type, created_time, host, port, db_name, user, ssl_ca_data, ssl_disabled, ssl_verify_cert, ssl_verify_identity, ssl_skip_cert_verification, auth_type, assumable_role, external_id, aws_region, cluster_identifier, workgroup_name.
+
+| Field | Description |
+|---|---|
+| `id` | Unique identifier of the credentials. |
+| `connection_type` | The connection type the credentials are for, such as `snowflake`. Fixed once created. |
+| `storage_type` | Where the secret lives. Fixed once created. |
+| `created_time` | When the credentials were created. |
+| `host` | Hostname of the database endpoint. |
+| `port` | Port the database listens on. |
+| `db_name` | Redshift database to connect to. |
+| `user` | Database user Monte Carlo signs in as. Required with `password`. Optional with `iam` and `iam_assume_role`: without one, Monte Carlo signs in as the IAM identity. Null when none is set. |
+| `ssl_ca_data` | PEM text of the CA certificate the server's certificate is checked against. Null when none is set. |
+| `ssl_disabled` | Connect without TLS. Null when unset. |
+| `ssl_verify_cert` | Check the server's certificate against the CA. Null when unset. |
+| `ssl_verify_identity` | Check the certificate and that it names the host. Null when unset. |
+| `ssl_skip_cert_verification` | Encrypt the connection without checking the server's certificate. Null when unset. |
+| `auth_type` | How Monte Carlo signs in. `password` uses `user` and `password`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. `iam_assume_role` assumes `assumable_role` first. |
+| `assumable_role` | ARN of the IAM role in your AWS account to assume. Required with `iam_assume_role`, and refused with `password` and `iam`. Null unless set. |
+| `external_id` | External id your role's trust policy requires, if it requires one. Only with `iam_assume_role`, and refused with `password` and `iam`. Null unless set. |
+| `aws_region` | AWS region of the cluster or workgroup, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint or a Redshift-managed VPC endpoint. Set it for any other host, such as a PrivateLink or DNS alias host. Null unless set. |
+| `cluster_identifier` | Provisioned cluster identifier, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint. Set it, or `workgroup_name`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `workgroup_name`. Null unless set. |
+| `workgroup_name` | Redshift Serverless workgroup name, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift Serverless endpoint. Set it, or `cluster_identifier`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `cluster_identifier`. Null unless set. |
+
+### What can fail
+
+- Authentication credentials are missing or invalid.
+- The request was authenticated, but the caller is not allowed to perform this operation. Read `code` to tell the reasons apart: `account_frozen` means the account is paused, rather than that the caller lacks permission.
+- The change conflicts with the current state of the credentials.
+- An argument is invalid; the error names the field.
+- Monte Carlo is busy or temporarily unavailable; the tool retries once after the wait Monte Carlo asks for.
+- An unexpected error prevented the request from being processed.
+
+## `validate_redshift_iam_credentials`: Validate Redshift IAM credentials
+
+Check candidate Redshift IAM credentials from a deployment before creating them. Takes the create_redshift_iam_credentials fields and a `deployment_id` from list_deployments. Skip a deployment of type AGENT_OBSERVABILITY. It stores agent traces and cannot run validations. Creates nothing. Returns a run that is still going: poll `get_validation_run` with its id until the status is `completed`, then read each validation's own verdict.
+
+- **Effect:** creates; repeating it creates again.
+- **Pairs with:** `list_credentials`, `list_deployments`.
+- **Runs in the background:** the response is the accepted request; poll it to completion.
+
+### Arguments
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
+| `host` | `str` | yes | Hostname of the database endpoint. Between 1 and 255 characters. |
+| `port` | `int` | yes | Port the database listens on. Between 1 and 65535. |
+| `db_name` | `str` | yes | Redshift database to connect to. Between 1 and 200 characters. |
+| `auth_type` | one of `iam`, `iam_assume_role` | yes | How Monte Carlo signs in. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. `iam_assume_role` assumes `assumable_role` first. |
+| `ssl_ca_data` | `str` | no | PEM text of the CA certificate the server's certificate is checked against. Between 1 and 65536 characters. |
+| `ssl_disabled` | `bool` | no | Connect without TLS. |
+| `ssl_verify_cert` | `bool` | no | Check the server's certificate against the CA. |
+| `ssl_verify_identity` | `bool` | no | Check the certificate and that it names the host. |
+| `ssl_skip_cert_verification` | `bool` | no | Encrypt the connection without checking the server's certificate. |
+| `user` | `str` | no | Database user Monte Carlo signs in as. Required with `password`. Optional with `iam` and `iam_assume_role`: without one, Monte Carlo signs in as the IAM identity. Between 1 and 200 characters. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account to assume. Required with `iam_assume_role`, and refused with `password` and `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. Only with `iam_assume_role`, and refused with `password` and `iam`. Between 1 and 1224 characters. |
+| `aws_region` | `str` | no | AWS region of the cluster or workgroup, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint or a Redshift-managed VPC endpoint. Set it for any other host, such as a PrivateLink or DNS alias host. Refused with `password`. Between 1 and 64 characters. |
+| `cluster_identifier` | `str` | no | Provisioned cluster identifier, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint. Set it, or `workgroup_name`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `workgroup_name`. Refused with `password`. Between 1 and 64 characters. |
+| `workgroup_name` | `str` | no | Redshift Serverless workgroup name, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift Serverless endpoint. Set it, or `cluster_identifier`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `cluster_identifier`. Refused with `password`. Between 1 and 64 characters. |
+
+### Response
+
+Returns the accepted request as-is. Response fields: id, status, revision, target_type, target_id, validations_passed, validations_total, started_at, finished_at, expires_at, validations.
+
+| Field | Description |
+|---|---|
+| `id` | Identifier of the run. Poll `GET /validations/{run_id}` with it. |
+| `status` | Whether the run is still going. Every validation is final once it is not. |
+| `revision` | Moves forward every time a validation changes. Pass it as `since` on the next poll to get only the validations that changed after this response. |
+| `target_type` | What the run validates. |
+| `target_id` | Identifier of what is being validated: the connection, or the credentials a change applies to. Null for candidate values, which are not stored anywhere. |
+| `validations_passed` | How many validations reached a passing verdict. One that was skipped or never reached a verdict is not counted here, but is still in `validations_total`. |
+| `validations_total` | How many validations the run covers. |
+| `started_at` | When the run started. |
+| `finished_at` | When the run finished. Null while it is still going. |
+| `expires_at` | When the run stops being readable. Measured from the start, not the finish, and never extended, so a slow run is readable for less time after it ends. |
+| `validations` | The run's validations, in the order they are declared. A validation stays `pending` until it starts. It can wait on a prerequisite, or for earlier validations to finish. A read with `since` lists only the validations that changed after that revision, and may list none. |
+
+### What can fail
+
+- Authentication credentials are missing or invalid.
+- The request was authenticated, but the caller is not allowed to perform this operation. Read `code` to tell the reasons apart: `account_frozen` means the account is paused, rather than that the caller lacks permission.
+- The credentials does not exist, or is not visible to the caller.
+- The change conflicts with the current state of the credentials.
+- An argument is invalid; the error names the field.
+- Monte Carlo is busy or temporarily unavailable; the tool retries once after the wait Monte Carlo asks for.
+- An unexpected error prevented the request from being processed.
+
+## `update_redshift_iam_credentials`: Update Redshift credentials to an IAM mode
+
+Change Redshift credentials, leaving them on an IAM mode. Every connection using them picks up the change. Changes only credentials already on an IAM mode. Credentials that sign in with a password are refused with 409 `credentials_use_password`: to move a connection to IAM, create IAM credentials with create_redshift_iam_credentials and point the connection at them with update_connection's `credentials_id`, which leaves the password credentials as they are. `auth_type` is required: send the current mode to keep it. Moving to `iam_assume_role` needs an `assumable_role`. `iam` removes the stored `assumable_role` and `external_id`, and needs a deployment with an AWS collection agent on every connection using the credentials. Every connection using the credentials picks up the change at once. A field set to null is cleared, except `host`, `port` and `db_name`. Read the current values with get_credentials.
+
+- **Effect:** updates in place; idempotent.
+- **Pairs with:** `create_redshift_iam_credentials`, `list_credentials`.
+
+### Arguments
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
+| `auth_type` | one of `iam`, `iam_assume_role` | yes | How Monte Carlo signs in. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. `iam_assume_role` assumes `assumable_role` first. Send the current mode to keep it. |
+| `ssl_ca_data` | `str` | no | PEM text of the CA certificate the server's certificate is checked against. Between 1 and 65536 characters. |
+| `ssl_disabled` | `bool` | no | Connect without TLS. |
+| `ssl_verify_cert` | `bool` | no | Check the server's certificate against the CA. |
+| `ssl_verify_identity` | `bool` | no | Check the certificate and that it names the host. |
+| `ssl_skip_cert_verification` | `bool` | no | Encrypt the connection without checking the server's certificate. |
+| `host` | `str` | no | Hostname of the database endpoint. Between 1 and 255 characters. |
+| `port` | `int` | no | Port the database listens on. Between 1 and 65535. |
+| `db_name` | `str` | no | Redshift database to connect to. Between 1 and 200 characters. |
+| `user` | `str` | no | Database user Monte Carlo signs in as. Credentials on `password` need one, sent or already stored. With `iam` or `iam_assume_role`, null clears it, and Monte Carlo then signs in as the IAM identity. Between 1 and 200 characters. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account to assume. Required with `iam_assume_role`, and refused with `password` and `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. Only with `iam_assume_role`, and refused with `password` and `iam`. Between 1 and 1224 characters. |
+| `aws_region` | `str` | no | AWS region of the cluster or workgroup, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint or a Redshift-managed VPC endpoint. Set it for any other host, such as a PrivateLink or DNS alias host. Refused with `password`. Between 1 and 64 characters. |
+| `cluster_identifier` | `str` | no | Provisioned cluster identifier, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint. Set it, or `workgroup_name`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `workgroup_name`. Refused with `password`. Between 1 and 64 characters. |
+| `workgroup_name` | `str` | no | Redshift Serverless workgroup name, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift Serverless endpoint. Set it, or `cluster_identifier`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `cluster_identifier`. Refused with `password`. Between 1 and 64 characters. |
+
+### Response
+
+Returns the credentials after the change. Response fields: id, connection_type, storage_type, created_time, host, port, db_name, user, ssl_ca_data, ssl_disabled, ssl_verify_cert, ssl_verify_identity, ssl_skip_cert_verification, auth_type, assumable_role, external_id, aws_region, cluster_identifier, workgroup_name.
+
+| Field | Description |
+|---|---|
+| `id` | Unique identifier of the credentials. |
+| `connection_type` | The connection type the credentials are for, such as `snowflake`. Fixed once created. |
+| `storage_type` | Where the secret lives. Fixed once created. |
+| `created_time` | When the credentials were created. |
+| `host` | Hostname of the database endpoint. |
+| `port` | Port the database listens on. |
+| `db_name` | Redshift database to connect to. |
+| `user` | Database user Monte Carlo signs in as. Required with `password`. Optional with `iam` and `iam_assume_role`: without one, Monte Carlo signs in as the IAM identity. Null when none is set. |
+| `ssl_ca_data` | PEM text of the CA certificate the server's certificate is checked against. Null when none is set. |
+| `ssl_disabled` | Connect without TLS. Null when unset. |
+| `ssl_verify_cert` | Check the server's certificate against the CA. Null when unset. |
+| `ssl_verify_identity` | Check the certificate and that it names the host. Null when unset. |
+| `ssl_skip_cert_verification` | Encrypt the connection without checking the server's certificate. Null when unset. |
+| `auth_type` | How Monte Carlo signs in. `password` uses `user` and `password`. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. `iam_assume_role` assumes `assumable_role` first. |
+| `assumable_role` | ARN of the IAM role in your AWS account to assume. Required with `iam_assume_role`, and refused with `password` and `iam`. Null unless set. |
+| `external_id` | External id your role's trust policy requires, if it requires one. Only with `iam_assume_role`, and refused with `password` and `iam`. Null unless set. |
+| `aws_region` | AWS region of the cluster or workgroup, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint or a Redshift-managed VPC endpoint. Set it for any other host, such as a PrivateLink or DNS alias host. Null unless set. |
+| `cluster_identifier` | Provisioned cluster identifier, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint. Set it, or `workgroup_name`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `workgroup_name`. Null unless set. |
+| `workgroup_name` | Redshift Serverless workgroup name, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift Serverless endpoint. Set it, or `cluster_identifier`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `cluster_identifier`. Null unless set. |
+
+### What can fail
+
+- Authentication credentials are missing or invalid.
+- The request was authenticated, but the caller is not allowed to perform this operation. Read `code` to tell the reasons apart: `account_frozen` means the account is paused, rather than that the caller lacks permission.
+- The credentials does not exist, or is not visible to the caller.
+- The change conflicts with the current state of the credentials.
+- An argument is invalid; the error names the field.
+- Monte Carlo is busy or temporarily unavailable; the tool retries once after the wait Monte Carlo asks for.
+- An unexpected error prevented the request from being processed.
+
+## `validate_redshift_iam_credentials_change`: Validate a change of Redshift credentials to an IAM mode
+
+Check a change to Redshift credentials from a deployment before making it. Takes the update_redshift_iam_credentials fields and a `deployment_id`, and refuses the same password credentials it does. Skip a deployment of type AGENT_OBSERVABILITY. It stores agent traces and cannot run validations. Changes nothing. Returns a run that is still going: poll `get_validation_run` with its id until the status is `completed`, then read each validation's own verdict.
+
+- **Effect:** creates; repeating it creates again.
+- **Pairs with:** `list_credentials`, `list_deployments`.
+- **Runs in the background:** the response is the accepted request; poll it to completion.
+
+### Arguments
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `credentials_id` | `str` | yes | Id of the credentials, as returned when they are created or listed. |
+| `deployment_id` | `str` | yes | Deployment that runs the validations. It has to be one `GET /deployments` lists, and it has to be able to reach the system the credentials are for. |
+| `auth_type` | one of `iam`, `iam_assume_role` | yes | How Monte Carlo signs in. `iam` uses the collection agent's own AWS role, and needs a deployment with an AWS collection agent. `iam_assume_role` assumes `assumable_role` first. Send the current mode to keep it. |
+| `ssl_ca_data` | `str` | no | PEM text of the CA certificate the server's certificate is checked against. Between 1 and 65536 characters. |
+| `ssl_disabled` | `bool` | no | Connect without TLS. |
+| `ssl_verify_cert` | `bool` | no | Check the server's certificate against the CA. |
+| `ssl_verify_identity` | `bool` | no | Check the certificate and that it names the host. |
+| `ssl_skip_cert_verification` | `bool` | no | Encrypt the connection without checking the server's certificate. |
+| `host` | `str` | no | Hostname of the database endpoint. Between 1 and 255 characters. |
+| `port` | `int` | no | Port the database listens on. Between 1 and 65535. |
+| `db_name` | `str` | no | Redshift database to connect to. Between 1 and 200 characters. |
+| `user` | `str` | no | Database user Monte Carlo signs in as. Credentials on `password` need one, sent or already stored. With `iam` or `iam_assume_role`, null clears it, and Monte Carlo then signs in as the IAM identity. Between 1 and 200 characters. |
+| `assumable_role` | `str` | no | ARN of the IAM role in your AWS account to assume. Required with `iam_assume_role`, and refused with `password` and `iam`. Between 1 and 2048 characters. |
+| `external_id` | `str` | no | External id your role's trust policy requires, if it requires one. Only with `iam_assume_role`, and refused with `password` and `iam`. Between 1 and 1224 characters. |
+| `aws_region` | `str` | no | AWS region of the cluster or workgroup, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint or a Redshift-managed VPC endpoint. Set it for any other host, such as a PrivateLink or DNS alias host. Refused with `password`. Between 1 and 64 characters. |
+| `cluster_identifier` | `str` | no | Provisioned cluster identifier, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift endpoint. Set it, or `workgroup_name`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `workgroup_name`. Refused with `password`. Between 1 and 64 characters. |
+| `workgroup_name` | `str` | no | Redshift Serverless workgroup name, for an IAM mode. When unset, it is derived from `host` if that is a standard Redshift Serverless endpoint. Set it, or `cluster_identifier`, for a VPC endpoint, PrivateLink or DNS alias host. Cannot be combined with `cluster_identifier`. Refused with `password`. Between 1 and 64 characters. |
+
+### Response
+
+Returns the accepted request as-is. Response fields: id, status, revision, target_type, target_id, validations_passed, validations_total, started_at, finished_at, expires_at, validations.
+
+| Field | Description |
+|---|---|
+| `id` | Identifier of the run. Poll `GET /validations/{run_id}` with it. |
+| `status` | Whether the run is still going. Every validation is final once it is not. |
+| `revision` | Moves forward every time a validation changes. Pass it as `since` on the next poll to get only the validations that changed after this response. |
+| `target_type` | What the run validates. |
+| `target_id` | Identifier of what is being validated: the connection, or the credentials a change applies to. Null for candidate values, which are not stored anywhere. |
+| `validations_passed` | How many validations reached a passing verdict. One that was skipped or never reached a verdict is not counted here, but is still in `validations_total`. |
+| `validations_total` | How many validations the run covers. |
+| `started_at` | When the run started. |
+| `finished_at` | When the run finished. Null while it is still going. |
+| `expires_at` | When the run stops being readable. Measured from the start, not the finish, and never extended, so a slow run is readable for less time after it ends. |
+| `validations` | The run's validations, in the order they are declared. A validation stays `pending` until it starts. It can wait on a prerequisite, or for earlier validations to finish. A read with `since` lists only the validations that changed after that revision, and may list none. |
+
+### What can fail
+
+- Authentication credentials are missing or invalid.
+- The request was authenticated, but the caller is not allowed to perform this operation. Read `code` to tell the reasons apart: `account_frozen` means the account is paused, rather than that the caller lacks permission.
+- The credentials does not exist, or is not visible to the caller.
+- The change conflicts with the current state of the credentials.
 - An argument is invalid; the error names the field.
 - Monte Carlo is busy or temporarily unavailable; the tool retries once after the wait Monte Carlo asks for.
 - An unexpected error prevented the request from being processed.
