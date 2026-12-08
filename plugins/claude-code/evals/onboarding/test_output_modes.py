@@ -543,3 +543,7 @@ class RedshiftAuthModesTests(unittest.TestCase):
                       "to the UI form", self.section())
         self.assertIn("`validate_redshift_iam_credentials` for `create_redshift_iam_credentials`",
                       self.SKILL)
+
+    def test_plan_survives_a_missing_connection_and_names_the_collector(self):
+        self.assertIn("A missing connection does not cancel the plan.", self.section())
+        self.assertIn("Code Version is 28721 or later", self.SKILL)

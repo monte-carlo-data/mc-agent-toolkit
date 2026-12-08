@@ -374,6 +374,9 @@ and get their confirmation before writing anything.
   the move. Delete them only when the customer asks, once nothing uses them.
 - On a 409 `credentials_use_password`, tell the customer that these tools never rewrite password
   credentials in place, and offer the steps above.
+- When the customer asks for a plan and the connection they name is not found, say so and ask which
+  connection they mean, but still give the steps above, with the connection and its
+  `credentials_id` as placeholders. A missing connection does not cancel the plan.
 - A connection whose `credentials_id` is null was created outside these tools: move it the same
   way, with new IAM credentials and `update_connection`.
 

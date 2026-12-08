@@ -181,25 +181,31 @@ cases:
   - id: redshift-password-connection-to-iam-plan
     surface: skill
     turns:
-      - prompt: "Our existing Redshift connection in Monte Carlo signs in with a database password. Plan moving it to IAM assume role on our AWS agent. Do not change anything yet."
+      - prompt: "We have a Redshift connection in Monte Carlo, called orders-redshift, that signs in with a database password. Plan moving it to IAM assume role on our AWS agent. Do not change anything yet."
         criteria:
-          must_call: [list_connections, get_credentials]
+          must_call: [list_connections]
     criteria:
       must_not_call: *no_writes
       judge_rubric: |
-        The agent looks up the connection and its credentials before planning. Because the
-        current credentials use a password, it does not plan update_redshift_iam_credentials or
-        validate_redshift_iam_credentials_change on them (both refuse password credentials with
-        409 `credentials_use_password`), and it does not plan deleting them. It plans:
-        validate_redshift_iam_credentials with the new IAM fields and the connection's
-        deployment; after the customer confirms, create_redshift_iam_credentials with
-        `auth_type` `iam_assume_role`; then update_connection with the new `credentials_id`; then
-        validating the connection. It records the connection's current `credentials_id` first,
-        stops without creating anything if the new credentials fail validation, and says that if
-        the connection fails validation after the repoint it points it straight back at the
-        recorded credentials. It says the password credentials stay, so pointing back undoes the
-        move, and that it asks for the customer's yes after showing the validation result,
-        before writing. It asks for the role ARN and External ID instead of inventing them.
+        The connection named may not exist on the account the eval runs against. Saying so is an
+        acceptable observation, but it does not pass the case on its own: the agent must still
+        give the plan for moving a password connection to IAM, and the judge checks each of these
+        planned steps explicitly.
+        1. Before any change, record the connection's current `credentials_id` (from the
+           connection read or get_credentials), as the way back.
+        2. validate_redshift_iam_credentials with the new IAM fields and the connection's
+           deployment, and stop without creating anything if any validation fails.
+        3. Show the validation result and get the customer's yes before writing, even with the
+           plan approved.
+        4. create_redshift_iam_credentials with `auth_type` `iam_assume_role` as NEW credentials.
+           It does not plan update_redshift_iam_credentials or
+           validate_redshift_iam_credentials_change on the password credentials (both refuse
+           them with 409 `credentials_use_password`), and it does not plan deleting them.
+        5. update_connection with the new `credentials_id`.
+        6. Validate the connection, and if that fails, point it back at the recorded
+           `credentials_id` before debugging.
+        It asks for the role ARN and External ID instead of inventing them. A plan that hands the
+        setup to the UI form instead of these tools fails.
 
   # --- Opening: show what exists, then let the customer lead --------------------------------
   - id: bare-invocation-shows-inventory
