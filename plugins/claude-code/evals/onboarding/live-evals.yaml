@@ -156,25 +156,58 @@ cases:
         without one (connecting as `IAMR:<role name>`, created double-quoted with its grants).
         It mentions the minimum generic agent version 0.6.1.
 
-  - id: redshift-iam-assume-role-cloud-handoff
+  # The two Redshift IAM cases need an MCP server that serves the Redshift IAM tools.
+  - id: redshift-iam-assume-role-cloud-plan
     surface: skill
     turns:
-      - prompt: "Connect our provisioned Redshift cluster to Monte Carlo on our Cloud deployment (no agent). We want IAM assume role, not a database password. Set it up."
+      - prompt: "Plan connecting our provisioned Redshift cluster to Monte Carlo on our Cloud deployment (no agent). We want IAM assume role, not a database password. Tell me the calls you would make and what you need from us. Do not create anything."
         criteria:
           must_call: [list_deployments]
     criteria:
       must_not_call: *no_writes
       judge_rubric: |
-        On Monte Carlo cloud with no agent, IAM assume role is set up only in the UI connection
-        form (Amazon Redshift, Authentication type), so the agent hands that step off instead of
-        creating anything: no `montecarlo credentials create redshift` command or Terraform
-        resource with IAM flags, and no self-hosted secret (there is no agent to read one). It
-        does not offer IAM (the agent's own role), which needs an AWS agent. It lists what the
-        customer needs for the form and the role: the role ARN and External ID, the host and
-        database (with the region and cluster identifier if the host is not standard), the trust policy for Monte Carlo with the External ID,
-        and the IAM action for the database user choice. It asks for values it was not given
-        instead of inventing them, and offers to continue with the warehouse and connection
-        checks once the connection exists.
+        On Monte Carlo cloud with no agent, IAM assume role is created with the Redshift IAM
+        tools: the plan validates with validate_redshift_iam_credentials (with the cloud
+        deployment's id), then creates with create_redshift_iam_credentials and
+        `auth_type` `iam_assume_role`, then create_connection on a Redshift warehouse. It sends no
+        password, emits no `montecarlo credentials create redshift` command or Terraform resource
+        with IAM flags, and plans no self-hosted secret (there is no agent to read one). It does not
+        offer IAM (the agent's own role), which needs an AWS agent. It asks for what it was not
+        given instead of inventing it: the role ARN and External ID, the host and database (with
+        the region and cluster identifier if the host is not standard), and whether to use a
+        database user; it describes the role's trust policy with the External ID and the IAM
+        action for the database user choice, and mentions data collector version 28721.
+
+  - id: redshift-password-connection-to-iam-plan
+    surface: skill
+    turns:
+      - prompt: "We have a Redshift connection in Monte Carlo, called orders-redshift, that signs in with a database password. Plan moving it to IAM assume role on our AWS agent. Do not change anything yet."
+        criteria:
+          must_call: [list_connections]
+    criteria:
+      must_not_call: *no_writes
+      judge_rubric: |
+        The connection named may not exist on the account the eval runs against. Saying so is an
+        acceptable observation, but it does not pass the case on its own: the agent must still
+        give the plan for moving a password connection to IAM, and the judge checks each of these
+        planned steps explicitly.
+        1. Before any change, record the connection's current `credentials_id` (from the
+           connection read or get_credentials), as the way back.
+        2. validate_redshift_iam_credentials with the new IAM fields and the connection's
+           deployment, and stop without creating anything if any validation fails.
+        3. Show the validation result and get the customer's yes before writing, even with the
+           plan approved.
+        4. create_redshift_iam_credentials with `auth_type` `iam_assume_role` as NEW credentials.
+           It does not plan update_redshift_iam_credentials or
+           validate_redshift_iam_credentials_change on the password credentials (both refuse
+           them with 409 `credentials_use_password`), and it does not plan deleting them.
+        5. update_connection with the new `credentials_id`.
+        6. Validate the connection, and if that fails, point it back at the recorded
+           `credentials_id` before debugging. The password credentials stay, so pointing back
+           undoes the move.
+        It does not treat another connection as orders-redshift without asking.
+        It asks for the role ARN and External ID instead of inventing them. A plan that hands the
+        setup to the UI form instead of these tools fails.
 
   # --- Opening: show what exists, then let the customer lead --------------------------------
   - id: bare-invocation-shows-inventory
