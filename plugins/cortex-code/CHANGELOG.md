@@ -5,6 +5,12 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Snowflake Cortex
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.7] - 2026-12-08
+
+### Changed
+
+- Onboarding: Redshift IAM and IAM assume role credentials that Monte Carlo holds are now created with the Redshift IAM tools (`validate_redshift_iam_credentials`, `create_redshift_iam_credentials`, and for credentials already on an IAM mode, `validate_redshift_iam_credentials_change` and `update_redshift_iam_credentials`) instead of a UI handoff. The tools take no password: password stays a CLI or Terraform step, a self-hosted secret or the UI. Moving a password connection to IAM creates new IAM credentials and repoints the connection with `update_connection` (the IAM update refuses password credentials with 409 `credentials_use_password`), after validating and confirming with the customer. The deployment rules are unchanged: direct IAM needs an AWS agent (409 `aws_iam_requires_agent`), and a generic agent uses a self-hosted secret. Credentials Monte Carlo holds also need data collector version 28721 or later. Live evals cover the Monte Carlo cloud IAM assume role plan and the password-to-IAM move.
+
 ## [1.34.6] - 2026-12-04
 
 ### Changed

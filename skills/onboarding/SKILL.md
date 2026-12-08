@@ -135,7 +135,7 @@ instrument-agent; for an already-connected warehouse's monitoring use monitoring
 | Deployment | `list_deployments`, `get_deployment`, `create_deployment`, `update_deployment`, `delete_deployment` |
 | Agent | `list_collection_agents`, `register_aws_collection_agent`, `register_generic_collection_agent`, `get_collection_agent` and `delete_collection_agent` (any platform, by id), `update_aws_collection_agent`, `update_generic_collection_agent`, `delete_generic_collection_agent_token`, `delete_generic_collection_agent_oauth_client` |
 | Data store | `list_collection_data_stores`, `register_aws_collection_data_store`, `get_collection_data_store` and `delete_collection_data_store` (any platform, by id), `update_aws_collection_data_store` |
-| Credentials | `list_credentials`, `get_credentials` and `delete_credentials` (any kind, by id), `create_aws_secrets_manager_credentials`, `create_gcp_secret_manager_credentials`, `create_azure_key_vault_credentials`, `create_env_var_credentials`, `create_file_credentials`, the `mc_managed_credentials_operation` of a type whose `mc_managed_credentials_secret` is false (for example `create_glue_credentials`), `update_aws_secrets_manager_credentials`, `update_gcp_secret_manager_credentials`, `update_azure_key_vault_credentials`, `update_env_var_credentials`, `update_file_credentials`, `validate_aws_secrets_manager_credentials`, `validate_gcp_secret_manager_credentials`, `validate_azure_key_vault_credentials`, `validate_env_var_credentials`, `validate_file_credentials` |
+| Credentials | `list_credentials`, `get_credentials` and `delete_credentials` (any kind, by id), `create_aws_secrets_manager_credentials`, `create_gcp_secret_manager_credentials`, `create_azure_key_vault_credentials`, `create_env_var_credentials`, `create_file_credentials`, the `mc_managed_credentials_operation` of a type whose `mc_managed_credentials_secret` is false (for example `create_glue_credentials`), `create_redshift_iam_credentials`, `update_redshift_iam_credentials`, `validate_redshift_iam_credentials`, `validate_redshift_iam_credentials_change`, `update_aws_secrets_manager_credentials`, `update_gcp_secret_manager_credentials`, `update_azure_key_vault_credentials`, `update_env_var_credentials`, `update_file_credentials`, `validate_aws_secrets_manager_credentials`, `validate_gcp_secret_manager_credentials`, `validate_azure_key_vault_credentials`, `validate_env_var_credentials`, `validate_file_credentials` |
 | Warehouse | `list_warehouses`, `get_warehouse`, `create_warehouse`, `update_warehouse`, `delete_warehouse` |
 | BI container | `list_bi_containers`, `get_bi_container`, `create_bi_container`, `update_bi_container`, `delete_bi_container` |
 | ETL container (custom ETL connectors) | `list_etl_containers`, `get_etl_container`, `create_etl_container`, `delete_etl_container` |
@@ -379,7 +379,7 @@ writing:
 | Azure Key Vault | `create_azure_key_vault_credentials(connection_type, akv_secret, akv_vault_name and/or akv_vault_url)` | |
 | Environment variable on the agent | `create_env_var_credentials(connection_type, env_var_name (MCD_…), kms_key_id?)` | Only with a collection agent the customer runs; the cloud node has no customer-set variables. |
 | File on the agent | `create_file_credentials(connection_type, file_path)` | Generic Kubernetes/Docker: mount the JSON file into the agent; use its container path. A path on the customer's machine (`~/Downloads/key.p8`) is not a file credential: it goes into the CLI or Terraform step. |
-| Monte Carlo stores it (a managed type), sending no secret | the type's `mc_managed_credentials_operation`, such as `create_glue_credentials` | Its fields are the tool's arguments. |
+| Monte Carlo stores it (a managed type), sending no secret | the type's `mc_managed_credentials_operation`, such as `create_glue_credentials`; for Redshift's IAM modes, `create_redshift_iam_credentials` | Its fields are the tool's arguments. |
 | Monte Carlo stores it (a managed type), sending a secret | **not a tool** | Offer both (rule 6): `montecarlo credentials create <type> …` with each secret field as `@<path>` or `--<field>-prompt`, never a literal; or the `montecarlo_<type>_credentials` resource with the secret in `<field>_wo` (rule 7). For a Snowflake key pair: `montecarlo credentials create snowflake --account … --user … --warehouse … --private-key @key.p8`. The user runs it and gives back the `id`. |
 
 **Grant, then validate, then create.** A self-hosted reference only validates once the agent
@@ -441,13 +441,15 @@ connections, one container.
 **Redshift.** Ask which of three modes the customer wants: username and password, IAM (the agent's
 own role) or IAM assume role (a role the customer creates). The mode, together with the deployment,
 decides the route; the connection-inputs reference, *Redshift: authentication modes*, has the table
-of what works where, the secret's keys, the IAM permissions per target and the database user. In
-short: password follows the usual managed or self-hosted path. An IAM mode goes through a
-self-hosted secret whose `connect_args` sets `auth_type` (any collection agent, and the only route
-on a generic agent), or through the UI connection form where Monte Carlo can hold that mode: IAM
-assume role on Monte Carlo cloud, or either IAM mode on an AWS agent. IAM itself needs an AWS agent. The managed
-Redshift operation does not take the IAM fields yet, so never emit it for an IAM mode.
-<!-- YET-3893: update this paragraph per output mode (MCP tool, CLI, Terraform), only for an output whose generated Redshift credentials operation lists the IAM fields; the rule against IAM flags stays for the others. The monolith's REST API v2 already takes them. -->
+of what works where, the tools' arguments, the secret's keys, the IAM permissions per target and
+the database user. In short: password follows the usual managed (a CLI or Terraform step) or
+self-hosted path; the Redshift IAM tools never take a password. Either IAM mode with credentials
+Monte Carlo holds goes through `validate_redshift_iam_credentials`, then
+`create_redshift_iam_credentials`: IAM assume role on Monte Carlo cloud or an AWS agent, IAM only on
+an AWS agent. On a generic agent, every mode is a self-hosted secret. To move an existing
+connection from password to IAM, create new IAM credentials and repoint the connection with
+`update_connection`, after validating and confirming with the customer; the reference has the
+steps.
 
 ## Step 3: The warehouse, or the BI container
 

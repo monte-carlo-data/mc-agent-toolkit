@@ -423,10 +423,8 @@ class BiConnectionTests(unittest.TestCase):
 
 class RedshiftAuthModesTests(unittest.TestCase):
     """Redshift connects with a password, IAM (the agent's own role) or IAM assume role (YET-3892).
-    These tools' managed Redshift operation takes only a user and password until, per output
-    mode (MCP tool, CLI, Terraform), its generated operation lists the IAM fields (YET-3893), so
-    IAM goes through a self-hosted secret or the UI, and the guidance must say what each mode
-    needs."""
+    Since YET-3945, Monte Carlo-held IAM credentials go through the Redshift IAM tools, which take
+    no password; password stays a CLI or Terraform step or a self-hosted secret."""
 
     SKILL = ModelComparisonFindingsTests.SKILL
     CONNECTION_INPUTS = ModelComparisonFindingsTests.CONNECTION_INPUTS
@@ -452,14 +450,6 @@ class RedshiftAuthModesTests(unittest.TestCase):
             self.assertIn(f'"{key}"' if key != "workgroup_name" else f"`{key}`", section)
         self.assertIn('"connect_args"', section)
 
-    def test_managed_iam_is_not_offered_until_the_typed_api_takes_it(self):
-        section = self.section()
-        self.assertIn("Monte Carlo-held IAM credentials cannot be created through these tools yet",
-                      section)
-        self.assertIn("YET-3893", section)
-        self.assertIn("YET-3893", self.SKILL)
-        self.assertIn("REDSHIFT_IAM_REQUIRES_AGENT", section)
-
     def test_iam_permissions_per_target(self):
         section = self.section()
         for action in ("redshift:GetClusterCredentials`", "redshift:GetClusterCredentialsWithIAM",
@@ -477,41 +467,10 @@ class RedshiftAuthModesTests(unittest.TestCase):
         self.assertIn("**0.6.1**", section)
         self.assertIn("montecarlodata/agent:0.6.1-generic", section)
 
-    def test_ui_handoff_only_where_monte_carlo_can_hold_the_mode(self):
-        section = self.section()
-        self.assertIn("only where Monte Carlo can hold that mode: IAM assume role on Monte Carlo "
-                      "cloud, or IAM or IAM assume role on an AWS agent", section)
-        self.assertIn("NEVER offer the UI form for IAM on Monte Carlo cloud, or for any mode on a "
-                      "generic agent", section)
-        self.assertNotIn("when the customer wants Monte Carlo to hold the settings", section)
-        self.assertIn("IAM assume role on Monte Carlo cloud, or either IAM mode on an AWS agent",
-                      self.SKILL)
-
     def test_private_agent_reads_a_secrets_manager_secret(self):
         self.assertIn("When the self-hosted secret is in AWS Secrets Manager, it also needs "
                       "`com.amazonaws.<region>.secretsmanager` in the secret's region",
                       self.section())
-
-    def test_role_and_external_id_go_only_with_assume_role(self):
-        section = self.section()
-        self.assertIn("An assumable role and external ID can only be set with IAM assume role "
-                      "authentication.", section)
-        self.assertIn("With password they are never used, so leave them out.", section)
-        # The REST v2 reason code is named only under the YET-3893 marker, not as a live error.
-        mistakes = section.split("Common mistakes (Redshift)", 1)[1]
-        self.assertNotIn("the API refuses them with password", mistakes)
-        self.assertIn("<!-- YET-3893: the typed REST API v2 also refuses them with password, as "
-                      "`not_allowed_with_password`.", section)
-
-    def test_yet_3893_trigger_is_the_generated_operation(self):
-        section = self.section()
-        self.assertIn("the monolith's REST API v2 already takes the Redshift IAM fields; what "
-                      "these tools lack is the generated operation", section)
-        self.assertNotIn("when the typed REST API v2 (and the MCP", section)
-        self.assertIn("Update this per output mode (MCP tool, CLI, Terraform), and only for an "
-                      "output whose generated operation lists", section)
-        self.assertIn("The rule stays for every output that does not list the fields yet.",
-                      section)
 
     def test_requires_agent_refusal_comes_before_the_connection_check(self):
         section = self.section()
@@ -521,3 +480,49 @@ class RedshiftAuthModesTests(unittest.TestCase):
         self.assertIn("Use IAM assume role on Monte Carlo cloud, or a self-hosted secret on a "
                       "generic agent.", before)
         self.assertNotIn("REDSHIFT_IAM_REQUIRES_AGENT", table.split("Common mistakes", 1)[0])
+
+    def test_iam_tools_route_monte_carlo_held_credentials(self):
+        section = self.section()
+        for tool in ("create_redshift_iam_credentials", "validate_redshift_iam_credentials",
+                     "update_redshift_iam_credentials",
+                     "validate_redshift_iam_credentials_change"):
+            self.assertIn(f"`{tool}`", section)
+            self.assertIn(tool, self.SKILL)
+        self.assertNotIn("cannot be created through these tools yet", section)
+        self.assertNotIn("YET-3893", section)
+        self.assertNotIn("YET-3893", self.SKILL)
+
+    def test_iam_tools_take_no_password(self):
+        section = self.section()
+        self.assertIn("**CRITICAL: the Redshift IAM tools take no password.**", section)
+        self.assertIn("NEVER pass a password through any tool.", section)
+        self.assertIn("the Redshift IAM tools never take a password", self.SKILL)
+
+    def test_deployment_rules_are_kept(self):
+        section = self.section()
+        self.assertIn("409 `aws_iam_requires_agent`", section)
+        self.assertIn("REDSHIFT_IAM_REQUIRES_AGENT", section)
+        self.assertIn("NEVER plan `create_redshift_iam_credentials` for a generic agent", section)
+        self.assertIn("| Monte Carlo cloud (no agent) | Managed credentials (CLI or Terraform step) "
+                      "| **Not available** | `create_redshift_iam_credentials` with "
+                      '`auth_type="iam_assume_role"` |', section)
+
+    def test_password_connection_moves_by_create_and_repoint(self):
+        section = self.section()
+        self.assertIn("409 `credentials_use_password`", section)
+        self.assertIn("`update_connection(connection_id, credentials_id=<new id>)`", section)
+        self.assertIn("pointing the connection back at their id undoes the move", section)
+        self.assertIn("**CRITICAL: validate, show the result, and get the customer's yes before "
+                      "changing a live connection or its credentials.**", section)
+
+    def test_minimum_collector_build(self):
+        section = self.section()
+        self.assertIn("data collector also needs version **28721** or later", section)
+        self.assertIn("Data collector older than 28721.", section)
+
+    def test_role_and_external_id_go_only_with_assume_role(self):
+        section = self.section()
+        self.assertIn("An assumable role and external ID can only be set with IAM assume role "
+                      "authentication.", section)
+        self.assertIn("With password they are never used, so leave them out.", section)
+        self.assertNotIn("not_allowed_with_password", section)
