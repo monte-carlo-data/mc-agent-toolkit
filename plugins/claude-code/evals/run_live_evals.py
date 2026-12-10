@@ -14,7 +14,8 @@ Usage:
 Exit codes:
     0 — pass rate meets threshold
     1 — pass rate below threshold
-    2 — an MCP server never connected (bad key, network); no case was scored
+    2 — invalid arguments (argparse)
+    3 — an MCP server did not connect (bad key, network); the run was aborted
 """
 
 import argparse
@@ -136,29 +137,37 @@ def check_deterministic(criteria: TurnCriteria, trace: ConversationTrace) -> tup
 
 MCP_CONNECT_TIMEOUT_SECONDS = 60.0
 MCP_STATUS_POLL_SECONDS = 0.5
+# Lower bound for one status request, so the last poll before the deadline still gets an answer.
+MCP_STATUS_CALL_MIN_SECONDS = 5.0
 MCP_FATAL_STATUSES = {"failed", "needs-auth", "disabled"}
+MCP_NOT_CONNECTED_EXIT_CODE = 3
 
 
 class McpNotConnectedError(Exception):
     """A configured MCP server did not reach `connected` (bad key, network, timeout).
 
     Aborts the whole run: scoring a case without the server's tools would report a
-    broken connection as a skill failure.
+    broken connection as a skill failure. `results` holds the cases that finished first.
     """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.results: list[CaseResult] = []
 
 
 def mcp_servers_ready(status: dict, expected: list[str]) -> bool:
-    """Return True once every expected server is `connected`, False while any is pending.
+    """Return True once every expected server is `connected`, False while any is pending
+    or not yet in the CLI's status report.
 
-    Raises McpNotConnectedError when a server failed, needs auth, is disabled, or is
-    missing from the CLI's status report.
+    Raises McpNotConnectedError when a server failed, needs auth, or is disabled.
     """
     by_name = {s["name"]: s for s in status.get("mcpServers", [])}
     ready = True
     for name in expected:
         server = by_name.get(name)
         if server is None:
-            raise McpNotConnectedError(f"MCP server '{name}' is not in the CLI's status report")
+            ready = False
+            continue
         state = server.get("status")
         if state in MCP_FATAL_STATUSES:
             detail = f": {server['error']}" if server.get("error") else ""
@@ -175,21 +184,34 @@ def mcp_servers_ready(status: dict, expected: list[str]) -> bool:
 
 async def wait_for_mcp_servers(
     get_status, expected: list[str],
-    timeout: float = MCP_CONNECT_TIMEOUT_SECONDS, interval: float = MCP_STATUS_POLL_SECONDS,
+    timeout: float | None = None, interval: float | None = None,
 ) -> None:
-    """Poll `get_status()` until every expected server is connected, or raise McpNotConnectedError."""
+    """Poll `get_status()` until every expected server is connected, or raise McpNotConnectedError.
+
+    A status request that fails or does not answer in time also raises McpNotConnectedError.
+    """
     if not expected:
         return
+    timeout = MCP_CONNECT_TIMEOUT_SECONDS if timeout is None else timeout
+    interval = MCP_STATUS_POLL_SECONDS if interval is None else interval
     deadline = time.monotonic() + timeout
     while True:
-        status = await get_status()
+        call_timeout = max(deadline - time.monotonic(), MCP_STATUS_CALL_MIN_SECONDS)
+        try:
+            status = await asyncio.wait_for(get_status(), call_timeout)
+        except asyncio.TimeoutError:
+            raise McpNotConnectedError(
+                f"MCP status request did not answer within {call_timeout:.0f}s"
+            ) from None
+        except Exception as e:
+            raise McpNotConnectedError(f"MCP status request failed: {e}") from e
         if mcp_servers_ready(status, expected):
             return
         if time.monotonic() >= deadline:
             states = {s["name"]: s.get("status") for s in status.get("mcpServers", [])}
             raise McpNotConnectedError(
                 f"MCP servers not connected after {timeout:.0f}s: "
-                + ", ".join(f"{n}={states.get(n)}" for n in expected)
+                + ", ".join(f"{n}={states.get(n, 'missing')}" for n in expected)
             )
         await asyncio.sleep(interval)
 
@@ -435,10 +457,16 @@ class EvalRunner:
 
         print()
         start = time.monotonic()
-        if parallel <= 1:
-            results = await self._run_sequential(cases, verbose)
-        else:
-            results = await self._run_parallel(cases, parallel, verbose)
+        try:
+            if parallel <= 1:
+                results = await self._run_sequential(cases, verbose)
+            else:
+                results = await self._run_parallel(cases, parallel, verbose)
+        except McpNotConnectedError as e:
+            print(f"\nAborted after {len(e.results)}/{len(cases)} cases: {e}")
+            if e.results:
+                print(f"Results of the finished cases: {self._output_dir}")
+            raise
         elapsed = time.monotonic() - start
 
         self._print_summary(results, elapsed)
@@ -451,7 +479,8 @@ class EvalRunner:
             started_at = datetime.now(timezone.utc)
             try:
                 result = await self._run_and_score(case)
-            except McpNotConnectedError:
+            except McpNotConnectedError as e:
+                e.results = results
                 raise
             except Exception as e:
                 result = self._error_result(case, e, started_at)
@@ -461,7 +490,11 @@ class EvalRunner:
         return results
 
     async def _run_parallel(self, cases: list[EvalCase], workers: int, verbose: bool) -> list[CaseResult]:
-        """Run cases in parallel using a thread pool — each thread gets its own event loop."""
+        """Run cases in parallel using a thread pool — each thread gets its own event loop.
+
+        If a case raises McpNotConnectedError, queued cases are cancelled, cases already running
+        finish and are recorded, then the error is raised with those results.
+        """
         started_times: dict[str, datetime] = {}
 
         def run_in_thread(case: EvalCase) -> CaseResult:
@@ -474,20 +507,30 @@ class EvalRunner:
                 loop.close()
 
         results_by_id: dict[str, CaseResult] = {}
+        abort: McpNotConnectedError | None = None
         with ThreadPoolExecutor(max_workers=workers) as pool:
             future_to_case = {pool.submit(run_in_thread, c): c for c in cases}
             for future in as_completed(future_to_case):
+                if future.cancelled():
+                    continue
                 case = future_to_case[future]
                 try:
                     result = future.result()
-                except McpNotConnectedError:
-                    pool.shutdown(wait=False, cancel_futures=True)
-                    raise
+                except McpNotConnectedError as e:
+                    if abort is None:
+                        abort = e
+                        for f in future_to_case:
+                            f.cancel()
+                    continue
                 except Exception as e:
                     result = self._error_result(case, e, started_times.get(case.id, datetime.now(timezone.utc)))
                 result_path = self._write_result_file(result)
                 results_by_id[case.id] = result
                 self._print_result(result, result_path, verbose)
+
+        if abort is not None:
+            abort.results = [results_by_id[c.id] for c in cases if c.id in results_by_id]
+            raise abort
 
         # Return in original case order
         return [results_by_id[c.id] for c in cases]
@@ -664,10 +707,9 @@ def main() -> None:
     cases = runner.load_cases(case_filter=args.case)
     try:
         asyncio.run(runner.run(cases, verbose=args.verbose, dry_run=args.dry_run, parallel=args.parallel))
-    except McpNotConnectedError as e:
-        print(f"\nError: {e}")
-        print("No case was scored. Check the MCP key (MCD_ID_DEV/MCD_TOKEN_DEV or MCD_ID/MCD_TOKEN) and the network.")
-        sys.exit(2)
+    except McpNotConnectedError:
+        print("Check the MCP key (MCD_ID_DEV/MCD_TOKEN_DEV or MCD_ID/MCD_TOKEN) and the network.")
+        sys.exit(MCP_NOT_CONNECTED_EXIT_CODE)
 
 
 if __name__ == "__main__":

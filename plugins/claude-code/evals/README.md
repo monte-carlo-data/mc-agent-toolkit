@@ -51,10 +51,11 @@ machines.
 When `MCP_CONNECTION_NONBLOCKING=true` is set (Claude Code sets it for the commands it runs, so a
 run started from a Claude Code session inherits it), the CLI starts the agent before HTTP MCP
 servers connect. Before sending each prompt, the runner therefore waits
-(up to 60 seconds) until every configured server reports `connected`, so the agent always starts
+(up to about 60 seconds) until every configured server reports `connected`, so the agent starts
 with the Monte Carlo tools. If a server fails, needs auth or does not connect in time (bad key,
-network), the run stops with exit code 2 and scores no case, so a broken connection cannot pass
-for a skill failure.
+network), the run stops with exit code 3: the failing case is not scored, cases still queued are
+skipped, and results of cases that already finished stay in the output directory. A broken
+connection therefore cannot pass for a skill failure.
 
 ### Baseline runs for new skills
 
