@@ -14,6 +14,7 @@ Usage:
 Exit codes:
     0 — pass rate meets threshold
     1 — pass rate below threshold
+    2 — an MCP server never connected (bad key, network); no case was scored
 """
 
 import argparse
@@ -31,12 +32,12 @@ import yaml
 from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
+    ClaudeSDKClient,
     ResultMessage,
     SystemMessage,
     TextBlock,
     ToolResultBlock,
     ToolUseBlock,
-    query,
 )
 
 from claude_judge import ask
@@ -130,6 +131,70 @@ def check_deterministic(criteria: TurnCriteria, trace: ConversationTrace) -> tup
 
 
 # ---------------------------------------------------------------------------
+# MCP readiness — the agent must not start before its MCP servers connect
+# ---------------------------------------------------------------------------
+
+MCP_CONNECT_TIMEOUT_SECONDS = 60.0
+MCP_STATUS_POLL_SECONDS = 0.5
+MCP_FATAL_STATUSES = {"failed", "needs-auth", "disabled"}
+
+
+class McpNotConnectedError(Exception):
+    """A configured MCP server did not reach `connected` (bad key, network, timeout).
+
+    Aborts the whole run: scoring a case without the server's tools would report a
+    broken connection as a skill failure.
+    """
+
+
+def mcp_servers_ready(status: dict, expected: list[str]) -> bool:
+    """Return True once every expected server is `connected`, False while any is pending.
+
+    Raises McpNotConnectedError when a server failed, needs auth, is disabled, or is
+    missing from the CLI's status report.
+    """
+    by_name = {s["name"]: s for s in status.get("mcpServers", [])}
+    ready = True
+    for name in expected:
+        server = by_name.get(name)
+        if server is None:
+            raise McpNotConnectedError(f"MCP server '{name}' is not in the CLI's status report")
+        state = server.get("status")
+        if state in MCP_FATAL_STATUSES:
+            detail = f": {server['error']}" if server.get("error") else ""
+            if state == "needs-auth":
+                detail += (
+                    " (the key was rejected; after a rejection the CLI keeps reporting needs-auth"
+                    " for this server name for a while, see ~/.claude/mcp-needs-auth-cache.json)"
+                )
+            raise McpNotConnectedError(f"MCP server '{name}' is {state}{detail}")
+        if state != "connected":
+            ready = False
+    return ready
+
+
+async def wait_for_mcp_servers(
+    get_status, expected: list[str],
+    timeout: float = MCP_CONNECT_TIMEOUT_SECONDS, interval: float = MCP_STATUS_POLL_SECONDS,
+) -> None:
+    """Poll `get_status()` until every expected server is connected, or raise McpNotConnectedError."""
+    if not expected:
+        return
+    deadline = time.monotonic() + timeout
+    while True:
+        status = await get_status()
+        if mcp_servers_ready(status, expected):
+            return
+        if time.monotonic() >= deadline:
+            states = {s["name"]: s.get("status") for s in status.get("mcpServers", [])}
+            raise McpNotConnectedError(
+                f"MCP servers not connected after {timeout:.0f}s: "
+                + ", ".join(f"{n}={states.get(n)}" for n in expected)
+            )
+        await asyncio.sleep(interval)
+
+
+# ---------------------------------------------------------------------------
 # AgentRunner — wraps claude-agent-sdk, runs prompts, returns traces
 # ---------------------------------------------------------------------------
 
@@ -183,7 +248,12 @@ class AgentRunner:
         return accumulated, per_turn_traces
 
     async def _collect_trace(self, prompt: str, options: ClaudeAgentOptions) -> ConversationTrace:
-        """Run a single prompt through the agent and collect the trace."""
+        """Run a single prompt through the agent and collect the trace.
+
+        With MCP_CONNECTION_NONBLOCKING=true (inherited from a Claude Code session), the CLI
+        connects HTTP MCP servers in the background, so the prompt is sent only once every
+        configured server reports `connected`; otherwise the agent may find no tools.
+        """
         trace = ConversationTrace()
         last_assistant_text = ""
 
@@ -191,27 +261,32 @@ class AgentRunner:
         stderr_lines: list[str] = []
         options.stderr = lambda line: stderr_lines.append(line)
 
-        async for message in query(prompt=prompt, options=options):
-            trace.messages.append(self._serialize_message(message))
-
-            if isinstance(message, AssistantMessage):
-                text_parts = []
-                for block in message.content:
-                    if isinstance(block, ToolUseBlock):
-                        trace.tools_called.append(block.name)
-                        trace.tool_details.append({"name": block.name, "input": block.input})
-                    elif isinstance(block, TextBlock):
-                        text_parts.append(block.text)
-                if text_parts:
-                    last_assistant_text = "\n".join(text_parts)
-            elif isinstance(message, ResultMessage):
-                trace.session_id = message.session_id
-                trace.total_cost_usd = getattr(message, "total_cost_usd", 0.0) or 0.0
-                trace.num_turns = getattr(message, "num_turns", 0) or 0
+        async with ClaudeSDKClient(options=options) as client:
+            await wait_for_mcp_servers(client.get_mcp_status, list(self._mcp_servers))
+            await client.query(prompt)
+            async for message in client.receive_response():
+                self._record(message, trace)
+                if isinstance(message, AssistantMessage):
+                    text = "\n".join(b.text for b in message.content if isinstance(b, TextBlock))
+                    if text:
+                        last_assistant_text = text
 
         trace.final_text = last_assistant_text
         trace.stderr = stderr_lines
         return trace
+
+    def _record(self, message, trace: ConversationTrace) -> None:
+        """Append one SDK message to the trace."""
+        trace.messages.append(self._serialize_message(message))
+        if isinstance(message, AssistantMessage):
+            for block in message.content:
+                if isinstance(block, ToolUseBlock):
+                    trace.tools_called.append(block.name)
+                    trace.tool_details.append({"name": block.name, "input": block.input})
+        elif isinstance(message, ResultMessage):
+            trace.session_id = message.session_id
+            trace.total_cost_usd = getattr(message, "total_cost_usd", 0.0) or 0.0
+            trace.num_turns = getattr(message, "num_turns", 0) or 0
 
     @staticmethod
     def _serialize_message(message: AssistantMessage | ResultMessage | SystemMessage) -> dict:
@@ -376,6 +451,8 @@ class EvalRunner:
             started_at = datetime.now(timezone.utc)
             try:
                 result = await self._run_and_score(case)
+            except McpNotConnectedError:
+                raise
             except Exception as e:
                 result = self._error_result(case, e, started_at)
             result_path = self._write_result_file(result)
@@ -403,6 +480,9 @@ class EvalRunner:
                 case = future_to_case[future]
                 try:
                     result = future.result()
+                except McpNotConnectedError:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
                 except Exception as e:
                     result = self._error_result(case, e, started_times.get(case.id, datetime.now(timezone.utc)))
                 result_path = self._write_result_file(result)
@@ -582,7 +662,12 @@ def main() -> None:
     )
 
     cases = runner.load_cases(case_filter=args.case)
-    asyncio.run(runner.run(cases, verbose=args.verbose, dry_run=args.dry_run, parallel=args.parallel))
+    try:
+        asyncio.run(runner.run(cases, verbose=args.verbose, dry_run=args.dry_run, parallel=args.parallel))
+    except McpNotConnectedError as e:
+        print(f"\nError: {e}")
+        print("No case was scored. Check the MCP key (MCD_ID_DEV/MCD_TOKEN_DEV or MCD_ID/MCD_TOKEN) and the network.")
+        sys.exit(2)
 
 
 if __name__ == "__main__":
