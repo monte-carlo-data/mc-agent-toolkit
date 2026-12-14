@@ -180,7 +180,8 @@ Use a type's `id` in `default_ticket_fields`. The list stops at a fixed number o
 early when Jira is slow, and then `truncated` is true. A project the integration cannot see,
 a server URL Jira does not answer at, or another refusal from Jira, returns 422. If Jira
 times out, cannot be reached or answers with a server error, this returns 503. Credentials
-Jira rejects return 409 `integration_credentials_invalid`.
+Jira rejects return 409 `integration_credentials_invalid`. If the Jira site's IP allowlist
+blocks Monte Carlo, this returns 422 with a message that says so.
 
 An id that names an integration of another kind, or no integration in your account,
 returns 404.
@@ -222,8 +223,9 @@ List the Jira projects the integration's user can see, by name.
 Use a project's `id` in `default_ticket_fields`, or to list its issue types. The list stops
 at a fixed number of items, or early when Jira is slow, and then `truncated` is true. Narrow
 it with `search`. If Jira times out, cannot be reached or answers with a server error, this
-returns 503. Credentials Jira rejects return 409 `integration_credentials_invalid`. A server
-URL Jira does not answer at, or another refusal from Jira, returns 422.
+returns 503. Credentials Jira rejects return 409 `integration_credentials_invalid`. If the
+Jira site's IP allowlist blocks Monte Carlo, this returns 422 with a message that says so. A
+server URL Jira does not answer at, or another refusal from Jira, returns 422.
 
 An id that names an integration of another kind, or no integration in your account,
 returns 404.
