@@ -23,7 +23,7 @@ None.
 
 ### Response
 
-Returns `items`. Response fields per item: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, platform, endpoint.
+Returns `items`. Response fields per item: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, custom_build, custom_build_integrations, platform, endpoint.
 
 | Field | Description |
 |---|---|
@@ -37,6 +37,8 @@ Returns `items`. Response fields per item: id, name, deployment_id, authenticati
 | `image_build` | Build of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `image_version` | Version of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `is_remote_upgradeable` | Whether Monte Carlo can update the collection agent's image for you. |
+| `custom_build` | Whether the collection agent runs a custom image, built with only some integrations. Monte Carlo cannot update a custom image for you: build a new one and redeploy it. |
+| `custom_build_integrations` | Integrations the collection agent's custom image was built with, as the agent reports them. Empty for a full image. |
 | `platform` | Where the collection agent runs. Use it to build the platform-specific path for any other operation on this agent. Null for an agent whose platform Monte Carlo has not recorded, and no platform-specific path can address one of those. |
 | `endpoint` | Address Monte Carlo reaches the collection agent at, in whatever form its platform uses. On AWS that is the ARN of a Lambda function, on Azure the URL of a function app, and on GCP the URL of a Cloud Run service. Empty until the agent has been registered. Null for a generic or Snowflake agent, which connect to Monte Carlo rather than being reached. |
 
@@ -64,7 +66,7 @@ Register a collection agent you have deployed on AWS, completing the deployment 
 
 ### Response
 
-Returns the new collection agent. Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, lambda_function_arn, external_id.
+Returns the new collection agent. Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, custom_build, custom_build_integrations, lambda_function_arn, external_id.
 
 | Field | Description |
 |---|---|
@@ -78,6 +80,8 @@ Returns the new collection agent. Response fields: id, name, deployment_id, auth
 | `image_build` | Build of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `image_version` | Version of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `is_remote_upgradeable` | Whether Monte Carlo can update the collection agent's image for you. |
+| `custom_build` | Whether the collection agent runs a custom image, built with only some integrations. Monte Carlo cannot update a custom image for you: build a new one and redeploy it. |
+| `custom_build_integrations` | Integrations the collection agent's custom image was built with, as the agent reports them. Empty for a full image. |
 | `lambda_function_arn` | ARN of the Lambda function Monte Carlo invokes. Empty until the agent has been registered. |
 | `external_id` | Value to supply in the trust policy of the role Monte Carlo assumes to invoke the function. Null until Monte Carlo has generated one, for a caller who is not permitted to register an agent, and if the value could not be read just now. Retry the request in that last case. |
 
@@ -109,7 +113,7 @@ Change the Lambda function, role or name of an AWS collection agent. Monte Carlo
 
 ### Response
 
-Returns the collection agent after the change. Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, lambda_function_arn, external_id.
+Returns the collection agent after the change. Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, custom_build, custom_build_integrations, lambda_function_arn, external_id.
 
 | Field | Description |
 |---|---|
@@ -123,6 +127,8 @@ Returns the collection agent after the change. Response fields: id, name, deploy
 | `image_build` | Build of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `image_version` | Version of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `is_remote_upgradeable` | Whether Monte Carlo can update the collection agent's image for you. |
+| `custom_build` | Whether the collection agent runs a custom image, built with only some integrations. Monte Carlo cannot update a custom image for you: build a new one and redeploy it. |
+| `custom_build_integrations` | Integrations the collection agent's custom image was built with, as the agent reports them. Empty for a full image. |
 | `lambda_function_arn` | ARN of the Lambda function Monte Carlo invokes. Empty until the agent has been registered. |
 | `external_id` | Value to supply in the trust policy of the role Monte Carlo assumes to invoke the function. Null until Monte Carlo has generated one, for a caller who is not permitted to register an agent, and if the value could not be read just now. Retry the request in that last case. |
 
@@ -152,7 +158,7 @@ Enable the generic collection agent a deployment was provisioned for, once the a
 
 ### Response
 
-Returns the new collection agent. Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable.
+Returns the new collection agent. Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, custom_build, custom_build_integrations.
 
 | Field | Description |
 |---|---|
@@ -166,6 +172,8 @@ Returns the new collection agent. Response fields: id, name, deployment_id, auth
 | `image_build` | Build of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `image_version` | Version of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `is_remote_upgradeable` | Whether Monte Carlo can update the collection agent's image for you. |
+| `custom_build` | Whether the collection agent runs a custom image, built with only some integrations. Monte Carlo cannot update a custom image for you: build a new one and redeploy it. |
+| `custom_build_integrations` | Integrations the collection agent's custom image was built with, as the agent reports them. Empty for a full image. |
 
 ### What can fail
 
@@ -353,7 +361,7 @@ Rename a generic collection agent. The name is the only field this takes.
 
 ### Response
 
-Returns the collection agent after the change. Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable.
+Returns the collection agent after the change. Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, custom_build, custom_build_integrations.
 
 | Field | Description |
 |---|---|
@@ -367,6 +375,8 @@ Returns the collection agent after the change. Response fields: id, name, deploy
 | `image_build` | Build of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `image_version` | Version of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `is_remote_upgradeable` | Whether Monte Carlo can update the collection agent's image for you. |
+| `custom_build` | Whether the collection agent runs a custom image, built with only some integrations. Monte Carlo cannot update a custom image for you: build a new one and redeploy it. |
+| `custom_build_integrations` | Integrations the collection agent's custom image was built with, as the agent reports them. Empty for a full image. |
 
 ### What can fail
 
@@ -398,7 +408,7 @@ no path of its own here, such as a Snowflake agent.
 
 ### Response
 
-Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, platform, endpoint, details.
+Response fields: id, name, deployment_id, authentication_type, enabled, created_time, last_updated_time, image_build, image_version, is_remote_upgradeable, custom_build, custom_build_integrations, platform, endpoint, details.
 
 | Field | Description |
 |---|---|
@@ -412,6 +422,8 @@ Response fields: id, name, deployment_id, authentication_type, enabled, created_
 | `image_build` | Build of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `image_version` | Version of the image the collection agent is running. Null until Monte Carlo has contacted the agent. |
 | `is_remote_upgradeable` | Whether Monte Carlo can update the collection agent's image for you. |
+| `custom_build` | Whether the collection agent runs a custom image, built with only some integrations. Monte Carlo cannot update a custom image for you: build a new one and redeploy it. |
+| `custom_build_integrations` | Integrations the collection agent's custom image was built with, as the agent reports them. Empty for a full image. |
 | `platform` | Where the collection agent runs. |
 | `endpoint` | Address Monte Carlo reaches the collection agent at, in whatever form its platform uses. On AWS that is the ARN of a Lambda function, on Azure the URL of a function app, and on GCP the URL of a Cloud Run service. Empty until the agent has been registered. Null for a generic or Snowflake agent, which connect to Monte Carlo rather than being reached. |
 | `details` | The fields the platform-specific read of this agent returns beyond the ones above, such as `lambda_function_arn` and `external_id` on AWS. Empty for a generic agent. Never a secret. |
