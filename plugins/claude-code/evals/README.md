@@ -23,8 +23,8 @@ cp .env.example .env
 - `uv` package manager
 - A logged-in `claude` CLI — the agent and both judges (trigger and live) run through it, so no
   Anthropic API key is needed
-- `MCD_ID_DEV`, `MCD_TOKEN_DEV` — Monte Carlo API credentials for dev (live evals)
-- `MCD_ID`, `MCD_TOKEN` — Monte Carlo API credentials for prod (live evals)
+- `MCD_ID_DEV`, `MCD_TOKEN_DEV` — a Monte Carlo MCP server key (ID and secret) for dev (live evals)
+- `MCD_ID`, `MCD_TOKEN` — a Monte Carlo MCP server key (ID and secret) for prod (live evals)
 
 ## Running evals
 
@@ -45,6 +45,17 @@ Live evals run with `--strict-mcp-config`, so only the MCP servers declared in
 `constants.py` are loaded. Globally-installed MCP servers (e.g. `mc-data-mcp`)
 do not leak into the eval environment, keeping runs reproducible across
 machines.
+
+### MCP connection
+
+When `MCP_CONNECTION_NONBLOCKING=true` is set (Claude Code sets it for the commands it runs, so a
+run started from a Claude Code session inherits it), the CLI starts the agent before HTTP MCP
+servers connect. Before sending each prompt, the runner therefore waits
+(up to about 60 seconds) until every configured server reports `connected`, so the agent starts
+with the Monte Carlo tools. If a server fails, needs auth or does not connect in time (bad key,
+network), the run stops with exit code 3: the failing case is not scored, cases still queued are
+skipped, and results of cases that already finished stay in the output directory. A broken
+connection therefore cannot pass for a skill failure.
 
 ### Baseline runs for new skills
 
@@ -153,7 +164,7 @@ only reads `peer_skills` and `cases`, so other top-level keys are free for ancho
 ### Testing the runner
 
 ```bash
-uv run python -m unittest test_live_eval_scoring test_claude_judge test_run_evals_metadata
+uv run python -m unittest test_live_eval_scoring test_claude_judge test_run_evals_metadata test_live_mcp_readiness
 ```
 
 `make dry-run` validates the YAML without calling any API and needs no Monte Carlo credentials.
