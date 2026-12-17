@@ -69,7 +69,7 @@ Call `create_or_update_alert_comment` for each alert:
 - **Untroubleshot alerts**: one sentence describing the anomaly and the incident likelihood/potential impact scores. Do not explain why it wasn't troubleshot. No recommendations.
 - **Troubleshot alerts**: 2–4 sentences covering classification, reasoning from the troubleshooting output, any action taken, and a recommendation.
 
-Then call `update_alert` for each classified alert:
+Then call `update_alerts` once per status, with every classified alert that gets that status:
 
 | Classification              | Status               |
 | --------------------------- | -------------------- |

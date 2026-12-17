@@ -48,8 +48,7 @@ get_monitors(...)
 get_queries(...)
 get_troubleshooting_agent_results(...)
 create_or_update_alert_comment(...)
-update_alert(...)
-set_alert_owner(...)
+update_alerts(...)
 ```
 
 **Wrong:**

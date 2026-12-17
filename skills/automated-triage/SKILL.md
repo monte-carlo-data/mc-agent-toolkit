@@ -13,7 +13,7 @@ version: 1.1.1
 This skill helps you design, test, and deploy an automated triage agent for Monte Carlo alerts. Rather than a fixed workflow, it gives you the building blocks — a set of MCP tools, a description of each triage stage, and a working example — so you can build a process that matches how your team actually responds to alerts.
 
 > **Monte Carlo tool routing (required):** For Monte Carlo operations such as `get_alerts`,
-> `run_troubleshooting_agent` and `update_alert`, use the tool ID your client exposes on the
+> `run_troubleshooting_agent` and `update_alerts`, use the tool ID your client exposes on the
 > connection for the intended account. Proceed when there is one suitable connection and no evidence
 > of an account or source mismatch. If the choice is ambiguous, ask which connection to use before
 > making a Monte Carlo call; if you can't get an answer, leave the call pending. Use the selected
@@ -66,8 +66,7 @@ All tools are available via the `monte-carlo-mcp` MCP server.
 | `triage_alert`                        | default  | **Persisted** triage — scores an alert and writes the verdict back onto it, exactly like the in-app Triage button (marks the alert triaged, posts a completion notification, records ML feedback). Blocks until done; reuses an existing triage if the alert was already triaged |
 | `run_troubleshooting_agent`           | default  | Run the Monte Carlo Troubleshooting Agent on a single alert; async by default — returns immediately, reuses existing results when available |
 | `get_troubleshooting_agent_results`   | default  | Poll an async troubleshooting run by `incident_id`; returns status (`not_found`/`running`/`success`/`failed`) and results when complete |
-| `update_alert`                        | default  | Update an alert's status and/or declare an incident by setting severity                                           |
-| `set_alert_owner`                     | default  | Assign an owner to an alert by email                                                                              |
+| `update_alerts`                       | default  | Change the status, owner, severity or name of one or many alerts (up to 100; name for one alert only). Setting a severity declares an incident |
 | `create_or_update_alert_comment`      | default  | Post or update a triage comment on an alert                                                                       |
 | `mark_event_as_normal`                | default  | Mark all anomaly events in an alert as normal, triggering ML threshold recalibration to prevent re-alerting on the same pattern |
 
@@ -75,7 +74,7 @@ All tools are available via the `monte-carlo-mcp` MCP server.
 
 Both score an alert on the same two dimensions; the difference is whether the result is recorded.
 
-- **`alert_assessment` — read-only scoring.** Nothing is written to the alert. Use it to score in bulk and decide what to do next, to preview a verdict without committing to it, or when you want to record the outcome your own way using the action tools below (`update_alert`, `create_or_update_alert_comment`, `mark_event_as_normal`). It accepts `user_instructions` to steer the scoring. This is the tool the workflow stages below are built around.
+- **`alert_assessment` — read-only scoring.** Nothing is written to the alert. Use it to score in bulk and decide what to do next, to preview a verdict without committing to it, or when you want to record the outcome your own way using the action tools below (`update_alerts`, `create_or_update_alert_comment`, `mark_event_as_normal`). It accepts `user_instructions` to steer the scoring. This is the tool the workflow stages below are built around.
 - **`triage_alert` — persisted triage.** Equivalent to a user clicking **Triage** in the product: it scores the alert *and* writes the verdict back (marks it triaged, posts a notification, records ML feedback), so the triage is visible in the UI and feeds the anomaly model. Use it when the user asks to triage a specific alert and have that recorded — not for bulk scoring where you don't want every alert marked triaged. It's idempotent: if the alert is already triaged it returns the existing verdict without re-running. It requires the `mcp/edit` scope (it's a write); read-only integrations won't see it.
 
 ---
@@ -168,7 +167,7 @@ Ask how they'd like to get started:
 
 Execute the workflow from the file, following its instructions exactly. Do not improvise steps or add actions not described in the file.
 
-**Action guard — workflow mode:** Never call write tools (`triage_alert`, `update_alert`, `set_alert_owner`, `create_or_update_alert_comment`) while building or testing a workflow, regardless of what the workflow document says. Only describe what would be done. In workflow mode, score with `alert_assessment` (read-only) rather than `triage_alert`, which would mark every alert triaged. This guard exists to prevent accidental writes on real alerts during development; lift it only when the user explicitly switches to action mode for a production run.
+**Action guard — workflow mode:** Never call write tools (`triage_alert`, `update_alerts` and its older names `update_alert` and `batch_update_alerts`, `set_alert_owner`, `create_or_update_alert_comment`) while building or testing a workflow, regardless of what the workflow document says. Only describe what would be done. In workflow mode, score with `alert_assessment` (read-only) rather than `triage_alert`, which would mark every alert triaged. This guard exists to prevent accidental writes on real alerts during development; lift it only when the user explicitly switches to action mode for a production run.
 
 **For first runs (starting fresh):** always run step by step — after each stage completes, summarise what it produced, proactively suggest alternatives or adjustments based on what you observed, and wait for confirmation before continuing.
 

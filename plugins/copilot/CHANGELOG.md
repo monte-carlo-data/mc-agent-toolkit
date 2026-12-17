@@ -5,6 +5,12 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Copilot CLI will
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.8] - 2026-12-17
+
+### Changed
+
+- Automated triage and remediation: alerts are changed with `update_alerts`, which sets the status, owner, severity or name of one or many alerts (up to 100; name for one alert only). It replaces `update_alert`, and owners are set with it instead of `set_alert_owner`. The workflow-mode guard now lists `update_alerts` and its older names.
+
 ## [1.34.7] - 2026-12-08
 
 ### Changed
