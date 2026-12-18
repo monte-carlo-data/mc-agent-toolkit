@@ -167,7 +167,7 @@ Ask how they'd like to get started:
 
 Execute the workflow from the file, following its instructions exactly. Do not improvise steps or add actions not described in the file.
 
-**Action guard — workflow mode:** Never call write tools (`triage_alert`, `update_alerts` and its older names `update_alert` and `batch_update_alerts`, `set_alert_owner`, `create_or_update_alert_comment`) while building or testing a workflow, regardless of what the workflow document says. Only describe what would be done. In workflow mode, score with `alert_assessment` (read-only) rather than `triage_alert`, which would mark every alert triaged. This guard exists to prevent accidental writes on real alerts during development; lift it only when the user explicitly switches to action mode for a production run.
+**Action guard — workflow mode:** Never call write tools (`triage_alert`, `update_alerts` and its older names `update_alert`, `batch_update_alerts` and `set_alert_owner`, `create_or_update_alert_comment`) while building or testing a workflow, regardless of what the workflow document says. Only describe what would be done. In workflow mode, score with `alert_assessment` (read-only) rather than `triage_alert`, which would mark every alert triaged. This guard exists to prevent accidental writes on real alerts during development; lift it only when the user explicitly switches to action mode for a production run.
 
 **For first runs (starting fresh):** always run step by step — after each stage completes, summarise what it produced, proactively suggest alternatives or adjustments based on what you observed, and wait for confirmation before continuing.
 
