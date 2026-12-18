@@ -114,7 +114,7 @@ Suggested comment content:
 
 ### Updating alert status
 
-`update_alert` — set status based on classification:
+`update_alerts` — set status based on classification. One call takes up to 100 alerts:
 
 | Classification              | Status               |
 | --------------------------- | -------------------- |
@@ -130,8 +130,8 @@ Only update status for alerts that went through full troubleshooting. Leave untr
 ### Additional Monte Carlo actions
 
 - **Mark events as normal** — for alerts classified as natural variation, marking the underlying events as normal allows the detector to adapt thresholds to prevent further alerts on similar patterns. Only applies to monitors using automated (ML-based) thresholds — has no effect on static-threshold monitors.
-- **Declare an incident** (`update_alert` with `declared_incident_severity`) — promotes the alert to an incident, escalating visibility. Values: `SEV_1`–`SEV_4`. Use `NO_SEVERITY` to clear. Appropriate for verified ongoing incidents.
-- **Assign ownership** (`set_alert_owner`) — route a confirmed incident or required investigation to the right person.
+- **Declare an incident** (`update_alerts` with `declared_incident_severity`) — promotes the alert to an incident, escalating visibility. Values: `SEV_1`–`SEV_4`. Use `NO_SEVERITY` to clear. Appropriate for verified ongoing incidents.
+- **Assign ownership** (`update_alerts` with `owner`) — route a confirmed incident or required investigation to the right person.
 
 ### External integrations
 
