@@ -415,7 +415,7 @@ Ask the user what status to set:
 - `EXPECTED` — the alert fired on expected behavior (e.g., planned maintenance)
 - `NO_ACTION_NEEDED` — the issue resolved itself or is not actionable
 
-Then call `update_alert(alert_id="<alert_uuid>", status="<chosen_status>")`.
+Then call `update_alerts(alert_ids=["<alert_uuid>"], status="<chosen_status>")`.
 
 #### Step 2: Document the remediation
 
