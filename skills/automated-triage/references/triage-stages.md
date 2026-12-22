@@ -131,7 +131,7 @@ Only update status for alerts that went through full troubleshooting. Leave untr
 
 - **Mark events as normal** — for alerts classified as natural variation, marking the underlying events as normal allows the detector to adapt thresholds to prevent further alerts on similar patterns. Only applies to monitors using automated (ML-based) thresholds — has no effect on static-threshold monitors.
 - **Declare an incident** (`update_alerts` with `declared_incident_severity`) — promotes the alert to an incident, escalating visibility. Values: `SEV_1`–`SEV_4`. Use `NO_SEVERITY` to clear. Appropriate for verified ongoing incidents.
-- **Assign ownership** (`update_alerts` with `owner`) — route a confirmed incident or required investigation to the right person.
+- **Assign ownership** (`update_alerts` with `owner` set to the person's email; an empty string unassigns) — route a confirmed incident or required investigation to the right person.
 
 ### External integrations
 
