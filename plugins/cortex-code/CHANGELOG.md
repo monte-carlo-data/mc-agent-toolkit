@@ -5,6 +5,12 @@ All notable changes to the Monte Carlo Agent Toolkit plugin for Snowflake Cortex
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.8] - 2026-12-23
+
+### Changed
+
+- Automated triage: troubleshooting is now offered, and run by the example workflow, for alerts whose overall priority is HIGH or MEDIUM: at least one of `incident_likelihood` and `alert_impact` is HIGH, or both are MEDIUM. Before, both had to be MEDIUM or higher, which skipped alerts with one HIGH and one LOW score. This matches the MCP server's `mc-triage` prompt. The old filter is now described as the option for troubleshooting fewer alerts.
+
 ## [1.34.7] - 2026-12-08
 
 ### Changed
