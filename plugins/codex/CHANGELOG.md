@@ -9,7 +9,7 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Monitoring advisor: the judge model table for agent evaluation monitors now lists ClickHouse and Athena separately. On ClickHouse in AWS-hosted deployments the default is `us.anthropic.claude-sonnet-5-5` when the deployment's LLM worker supports it, and `us.anthropic.claude-sonnet-5` otherwise. `us.anthropic.claude-opus-5-5` is also listed for such a worker. Athena's models and default are unchanged.
+- Monitoring advisor: the judge model table for agent evaluation monitors now lists ClickHouse and Athena separately. On ClickHouse in AWS-hosted deployments the default is `us.anthropic.claude-sonnet-5-5` when the deployment's LLM worker supports it, and `us.anthropic.claude-sonnet-5` otherwise. `us.anthropic.claude-opus-5-5` and `us.anthropic.claude-haiku-5-5` are also listed for such a worker. Snowflake's list adds `claude-sonnet-5-5`. Athena's models and default are unchanged.
 
 ## [1.34.8] - 2026-12-23
 
