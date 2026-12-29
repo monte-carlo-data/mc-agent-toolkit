@@ -144,18 +144,22 @@ warehouse-specific** because the judge runs inside the warehouse hosting the age
 
 | Trace table's warehouse | Judge models (default first) |
 |-------------------|------------------------------|
-| Snowflake (Cortex) | `llama3.1-70b`, `llama3.1-8b`, `llama3.3-70b`, `llama4-maverick`, `mixtral-8x7b`, `mistral-large2`, `mistral-large3`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`, `claude-opus-4-7`, `claude-opus-4-8`, `openai-gpt-5.1`, `openai-gpt-5`, `openai-gpt-5-mini`, `openai-gpt-5-nano`, `openai-gpt-4.1`, `gemini-3.1-pro` |
+| Snowflake (Cortex) | `llama3.1-70b`, `llama3.1-8b`, `llama3.3-70b`, `llama4-maverick`, `mixtral-8x7b`, `mistral-large2`, `mistral-large3`, `claude-sonnet-5`, `claude-sonnet-5-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`, `claude-opus-4-7`, `claude-opus-4-8`, `openai-gpt-5.1`, `openai-gpt-5`, `openai-gpt-5-mini`, `openai-gpt-5-nano`, `openai-gpt-4.1`, `gemini-3.1-pro` |
 | Databricks | `databricks-meta-llama-3-3-70b-instruct`, `databricks-meta-llama-3-1-8b-instruct`, `databricks-gpt-5`, `databricks-gpt-5-mini`, `databricks-gpt-5-nano`, `databricks-gpt-oss-20b`, `databricks-gpt-oss-120b`, `databricks-gemma-3-12b`, `databricks-llama-4-maverick` |
 | BigQuery | `gemini-2.5-flash`, `gemini-2.5-pro` |
-| Athena trace tables (any cloud), or ClickHouse trace tables on an AWS-hosted deployment (most accounts) | `us.anthropic.claude-sonnet-5`, `us.anthropic.claude-haiku-4-5-20251001-v1:0`, `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `us.anthropic.claude-opus-4-8`, `us.anthropic.claude-opus-4-1-20250805-v1:0` |
+| ClickHouse trace tables on an AWS-hosted deployment (most accounts) | `us.anthropic.claude-sonnet-5-5` (default when the deployment's LLM worker supports it), `us.anthropic.claude-sonnet-5` (default otherwise), `us.anthropic.claude-opus-5-5` and `us.anthropic.claude-haiku-5-5` (when the worker supports them), `us.anthropic.claude-haiku-4-5-20251001-v1:0`, `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `us.anthropic.claude-opus-4-8`, `us.anthropic.claude-opus-4-1-20250805-v1:0` |
+| Athena trace tables (any cloud) | `us.anthropic.claude-sonnet-5`, `us.anthropic.claude-haiku-4-5-20251001-v1:0`, `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `us.anthropic.claude-opus-4-8`, `us.anthropic.claude-opus-4-1-20250805-v1:0` |
 | ClickHouse trace tables on a GCP/Azure-hosted deployment | short names — `claude-sonnet-5`, `claude-haiku-4-5` (GCP: `claude-haiku-4-5@20251001`), `claude-opus-4-8`. Athena trace tables always use the AWS `us.anthropic.*` ids (not cloud-resolved). |
 
 The pool follows the warehouse the agent's traces live in (`warehouse_uuid`/
 `warehouse_name` from `get_agent_metadata`), not the agent's `backend_class` — a
 customer OTel trace table on Snowflake uses the Snowflake pool.
 
-Snapshot as of 2026-07-29 (source: monolith `validations/llm_models.yaml`) —
-re-verify before quoting as exhaustive.
+Snapshot as of 2026-12-29, except the GCP/Azure row, which is from 2026-07-29 (source:
+monolith `validations/llm_models.yaml`) — re-verify before quoting as exhaustive.
+
+On ClickHouse, Claude Sonnet 5.5, Opus 5.5 and Haiku 5.5 need an LLM worker that supports
+them. The dry-run rejects them on an older worker; offer Claude Sonnet 5 from the same row instead.
 
 On Snowflake, everything except `llama3.1-*`, `llama3.3-70b`, `mixtral-8x7b` and
 `mistral-large2` requires Cortex cross-region inference enabled
