@@ -159,7 +159,7 @@ Snapshot as of 2026-12-29, except the GCP/Azure row, which is from 2026-07-29 (s
 monolith `validations/llm_models.yaml`) — re-verify before quoting as exhaustive.
 
 On ClickHouse, Claude Sonnet 5.5, Opus 5.5 and Haiku 5.5 need an LLM worker that supports
-them. The dry-run rejects them on an older worker; offer `us.anthropic.claude-sonnet-5` instead.
+them. The dry-run rejects them on an older worker; offer Claude Sonnet 5 from the same row instead.
 
 On Snowflake, everything except `llama3.1-*`, `llama3.3-70b`, `mixtral-8x7b` and
 `mistral-large2` requires Cortex cross-region inference enabled
