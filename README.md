@@ -101,6 +101,21 @@ Skills can also be used standalone without the plugin. This is for users who wan
 
   </details>
 
+#### Agent Foundation (a13n)
+
+Monte Carlo is included as a built-in remote MCP preset (OAuth) in [Agent Foundation (a13n)](https://a13n.dev/integrations/#monte-carlo), or import this Harness UI MCP server definition:
+
+```yaml
+schema_version: "2"
+kind: mcp_server
+id: mcp-monte-carlo
+name: Monte Carlo
+transport:
+  url: https://integrations.getmontecarlo.com/mcp
+  oauth:
+    registration: dcr
+```
+
 ### Installation
 
 ```bash
